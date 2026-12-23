@@ -1,0 +1,1216 @@
+// סל-בטוח (SafeCart AI) — Interactive Application Controller
+
+const appState = {
+  currentScreen: 'entry', // 'entry' | 'scan'
+  selectedAccountId: 'shira_yonatan',
+  guestRestrictions: ['gluten_free'],
+  guestCustomRestrictions: [],
+  activeProfile: null,
+  shoppingList: [],
+  shoppingListCollapsed: false,
+  cameraMode: 'webcam', // 'webcam' | 'shelf' (tries real webcam first, falls back to Figma shelf)
+  webcamStream: null,
+  webcamAvailable: false,
+  scannedOverrides: {}, // { [productId]: true } once verified via Ingredient Label Scanner
+  aiRecommendations: [],
+  chatMessages: [],
+  activeProductId: null,
+  activeRedSourceProductId: null,
+  scannerTimer: null,
+  a11yLarge: false,
+};
+
+// ============================================================================
+// INITIALIZATION
+// ============================================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  initEntryScreen();
+  initScanScreenControls();
+  initModals();
+  initShelfPanning();
+});
+
+function initEntryScreen() {
+  // Demo account selection chips
+  document.querySelectorAll('.account-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.account-chip').forEach((b) => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      appState.selectedAccountId = btn.dataset.accountId;
+    });
+  });
+
+  // Render guest dietary restriction chips
+  renderGuestRestrictionChips();
+  renderGuestCustomTags();
+
+  // Add custom restriction in guest mode
+  const customInput = document.getElementById('guest-custom-input');
+  const addCustom = () => {
+    const val = customInput.value.trim();
+    if (!val) return;
+    if (!appState.guestCustomRestrictions.includes(val)) {
+      appState.guestCustomRestrictions.push(val);
+      renderGuestCustomTags();
+    }
+    customInput.value = '';
+  };
+  document.getElementById('btn-add-custom-restriction').addEventListener('click', addCustom);
+  customInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addCustom();
+    }
+  });
+
+  // Login via NFC / Account → goes automatically to Screen 2 (Shelf Scanning)
+  document.getElementById('btn-nfc-login').addEventListener('click', () => {
+    const account = DEMO_ACCOUNTS.find((a) => a.id === appState.selectedAccountId) || DEMO_ACCOUNTS[0];
+    startSessionWithAccount(account);
+  });
+
+  // QR login shortcut
+  document.getElementById('btn-qr-login').addEventListener('click', () => {
+    const account = DEMO_ACCOUNTS.find((a) => a.id === appState.selectedAccountId) || DEMO_ACCOUNTS[0];
+    showToast(`קוד QR נסרק — מחבר את הפרופיל של ${account.displayName}...`);
+    setTimeout(() => startSessionWithAccount(account), 450);
+  });
+
+  // Guest quick shop → goes automatically to Screen 2
+  document.getElementById('btn-guest-start').addEventListener('click', () => {
+    startSessionAsGuest();
+  });
+
+  // Help & A11y on Entry screen
+  document.getElementById('btn-entry-help').addEventListener('click', () => {
+    showToast('בחרו חשבון קיים (NFC) או סמנו מגבלות כאורח כדי להתחיל סריקת מדף בזמן אמת.');
+  });
+
+  document.getElementById('btn-a11y-entry').addEventListener('click', toggleA11y);
+}
+
+function renderGuestRestrictionChips() {
+  const container = document.getElementById('guest-restriction-chips');
+  container.innerHTML = '';
+  RESTRICTION_CATALOG.forEach((item) => {
+    const isActive = appState.guestRestrictions.includes(item.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `restriction-chip${isActive ? ' active' : ''}`;
+    btn.innerHTML = `<span class="restriction-check">✓</span><span>${item.label}</span>`;
+    btn.addEventListener('click', () => {
+      if (appState.guestRestrictions.includes(item.id)) {
+        appState.guestRestrictions = appState.guestRestrictions.filter((id) => id !== item.id);
+      } else {
+        appState.guestRestrictions.push(item.id);
+      }
+      renderGuestRestrictionChips();
+    });
+    container.appendChild(btn);
+  });
+}
+
+function renderGuestCustomTags() {
+  const container = document.getElementById('guest-custom-tags');
+  container.innerHTML = '';
+  appState.guestCustomRestrictions.forEach((term) => {
+    const pill = document.createElement('span');
+    pill.className = 'custom-tag-pill';
+    pill.innerHTML = `<span>ללא ${escapeHtml(term)}</span><button type="button" class="custom-tag-remove" aria-label="הסר ${escapeHtml(term)}">×</button>`;
+    pill.querySelector('.custom-tag-remove').addEventListener('click', () => {
+      appState.guestCustomRestrictions = appState.guestCustomRestrictions.filter((t) => t !== term);
+      renderGuestCustomTags();
+    });
+    container.appendChild(pill);
+  });
+}
+
+// ============================================================================
+// SESSION START & NAVIGATION (Screen 1 <-> Screen 2)
+// ============================================================================
+
+function startSessionWithAccount(account) {
+  appState.activeProfile = {
+    id: account.id,
+    isGuest: false,
+    displayName: account.displayName,
+    subtitle: account.subtitle,
+    members: JSON.parse(JSON.stringify(account.members)),
+    restrictions: [...account.restrictions],
+    customRestrictions: [...account.customRestrictions],
+  };
+  appState.shoppingList = JSON.parse(JSON.stringify(account.shoppingList));
+  enterScanningScreen();
+}
+
+function startSessionAsGuest() {
+  const activeLabels = appState.guestRestrictions.map(
+    (id) => RESTRICTION_CATALOG.find((r) => r.id === id)?.short || id
+  );
+  const customLabels = appState.guestCustomRestrictions.map((c) => `ללא ${c}`);
+  const summaryParts = [...activeLabels, ...customLabels];
+
+  appState.activeProfile = {
+    id: 'guest',
+    isGuest: true,
+    displayName: 'אורח',
+    subtitle: 'קנייה מהירה ללא אפליקציה',
+    members: [
+      {
+        id: 'guest_member',
+        name: 'קנייה כאורח',
+        initial: 'א',
+        color: '#2F7D6E',
+        summary: summaryParts.length ? summaryParts.join(' · ') : 'ללא מגבלות מוגדרות',
+        restrictions: [...appState.guestRestrictions],
+      },
+    ],
+    restrictions: [...appState.guestRestrictions],
+    customRestrictions: [...appState.guestCustomRestrictions],
+  };
+  // Starter guest list with Crisp Oats so the flashing shopping-list indicator can be seen right away
+  appState.shoppingList = [
+    { id: 'g_1', name: 'Crisp Oats', productId: 'crisp_oats', category: 'דגני בוקר', checked: false },
+  ];
+  enterScanningScreen();
+}
+
+function enterScanningScreen() {
+  appState.currentScreen = 'scan';
+  appState.scannedOverrides = {};
+  appState.shoppingListCollapsed = false;
+  appState.chatMessages = [];
+
+  document.getElementById('screen-entry').classList.remove('active');
+  document.getElementById('screen-scan').classList.add('active');
+
+  // Seed initial contextual camera AI recommendations
+  buildInitialAIRecommendations();
+
+  updateTopBarProfile();
+  renderShoppingList();
+  updateShoppingListCollapseUI();
+  renderARFrames();
+  renderAIRecommendations();
+  renderAISuggestedQuestions();
+  renderChatThread();
+
+  // Try Real Webcam FIRST, automatically falling back to Figma shelf photo if unavailable
+  activateCameraMode('webcam', { autoFallback: true });
+}
+
+function returnToEntryScreen() {
+  stopWebcam();
+  closeAllModals();
+  appState.currentScreen = 'entry';
+  document.getElementById('screen-scan').classList.remove('active');
+  document.getElementById('screen-entry').classList.add('active');
+}
+
+// ============================================================================
+// SCREEN 2 CONTROLS: TOP MENU, COLLAPSIBLE LIST & CAMERA MODE
+// ============================================================================
+
+function initScanScreenControls() {
+  // Left-side return to entry screen button (allows signing in as different user)
+  document.getElementById('btn-return-entry').addEventListener('click', returnToEntryScreen);
+
+  // Circular profile silhouette button -> opens profile details pop-up
+  document.getElementById('btn-profile-popup').addEventListener('click', openProfileModal);
+
+  // Accessibility Aa+
+  document.getElementById('btn-a11y-scan').addEventListener('click', toggleA11y);
+
+  // Camera Mode Switcher
+  document.getElementById('btn-mode-webcam').addEventListener('click', () => {
+    activateCameraMode('webcam', { autoFallback: true });
+  });
+  document.getElementById('btn-mode-shelf').addEventListener('click', () => {
+    activateCameraMode('shelf', { autoFallback: false });
+  });
+  document.getElementById('btn-retry-webcam').addEventListener('click', () => {
+    activateCameraMode('webcam', { autoFallback: true });
+  });
+
+  // Collapsible Shopping List header toggle (collapses to single row with ▼, AI expands!)
+  document.getElementById('btn-toggle-shopping-list').addEventListener('click', () => {
+    appState.shoppingListCollapsed = !appState.shoppingListCollapsed;
+    updateShoppingListCollapseUI();
+  });
+
+  // Add item to Shopping List (+ triggers contextual AI pairing notification!)
+  document.getElementById('add-item-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('add-item-input');
+    const name = input.value.trim();
+    if (!name) return;
+    addItemToShoppingList(name);
+    input.value = '';
+  });
+
+  // AI Question Chat Form
+  document.getElementById('ai-chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('ai-chat-input');
+    const q = input.value.trim();
+    if (!q) return;
+    handleUserAIQuestion(q);
+    input.value = '';
+  });
+}
+
+function updateTopBarProfile() {
+  const p = appState.activeProfile;
+  if (!p) return;
+  document.getElementById('scan-profile-label').textContent = `מעבר 4 · ${p.displayName}`;
+  const totalRestrictions = (p.restrictions?.length || 0) + (p.customRestrictions?.length || 0);
+  const badge = document.getElementById('profile-count-badge');
+  badge.textContent = String(totalRestrictions);
+  badge.classList.toggle('hidden', totalRestrictions === 0);
+}
+
+function updateShoppingListCollapseUI() {
+  const panel = document.getElementById('shopping-list-panel');
+  const btn = document.getElementById('btn-toggle-shopping-list');
+  const triangle = document.getElementById('shopping-list-triangle');
+  const collapsed = appState.shoppingListCollapsed;
+
+  panel.classList.toggle('collapsed', collapsed);
+  btn.setAttribute('aria-expanded', String(!collapsed));
+  // ▲ when open (click to collapse); inverted triangle ▼ when collapsed (click to expand)
+  triangle.textContent = collapsed ? '▼' : '▲';
+}
+
+// ============================================================================
+// CAMERA ENGINE: REAL WEBCAM FIRST + FIGMA SHELF PHOTO FALLBACK
+// ============================================================================
+
+async function activateCameraMode(mode, { autoFallback = true } = {}) {
+  const stage = document.getElementById('camera-stage');
+  const btnWebcam = document.getElementById('btn-mode-webcam');
+  const btnShelf = document.getElementById('btn-mode-shelf');
+  const fallbackBanner = document.getElementById('camera-fallback-banner');
+  const hintText = document.getElementById('camera-hint-text');
+
+  if (mode === 'shelf') {
+    stopWebcam();
+    appState.cameraMode = 'shelf';
+    stage.classList.remove('mode-webcam');
+    stage.classList.add('mode-shelf');
+    btnWebcam.classList.remove('active');
+    btnShelf.classList.add('active');
+    fallbackBanner.classList.add('hidden');
+    hintText.textContent = 'הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה';
+    return;
+  }
+
+  // Attempt real webcam first
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (autoFallback) {
+      fallbackToFigmaShelf('הדפדפן אינו תומך בגישה למצלמה — מוצג מדף ההדגמה מפיגמה.');
+    }
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    appState.webcamStream = stream;
+    appState.webcamAvailable = true;
+    appState.cameraMode = 'webcam';
+
+    const videoEl = document.getElementById('webcam-video');
+    videoEl.srcObject = stream;
+
+    stage.classList.remove('mode-shelf');
+    stage.classList.add('mode-webcam');
+    btnWebcam.classList.add('active');
+    btnShelf.classList.remove('active');
+    fallbackBanner.classList.add('hidden');
+    hintText.textContent = 'מצלמה חיה פעילה · בחרו מוצר מזוהה או עברו למדף ההדגמה';
+    renderWebcamDetectedStrip();
+  } catch (err) {
+    appState.webcamAvailable = false;
+    if (autoFallback) {
+      fallbackToFigmaShelf('לא ניתנה הרשאה או לא נמצאה מצלמה — עברנו אוטומטית למדף ההדגמה.');
+    }
+  }
+}
+
+function fallbackToFigmaShelf(message) {
+  const stage = document.getElementById('camera-stage');
+  const btnWebcam = document.getElementById('btn-mode-webcam');
+  const btnShelf = document.getElementById('btn-mode-shelf');
+  const fallbackBanner = document.getElementById('camera-fallback-banner');
+
+  appState.cameraMode = 'shelf';
+  stage.classList.remove('mode-webcam');
+  stage.classList.add('mode-shelf');
+  btnWebcam.classList.remove('active');
+  btnShelf.classList.add('active');
+
+  document.getElementById('camera-fallback-msg').textContent = message;
+  fallbackBanner.classList.remove('hidden');
+  document.getElementById('camera-hint-text').textContent = 'הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה';
+}
+
+function stopWebcam() {
+  if (appState.webcamStream) {
+    appState.webcamStream.getTracks().forEach((t) => t.stop());
+    appState.webcamStream = null;
+  }
+  const videoEl = document.getElementById('webcam-video');
+  if (videoEl) videoEl.srcObject = null;
+  const scannerVideo = document.getElementById('scanner-video');
+  if (scannerVideo) scannerVideo.srcObject = null;
+}
+
+function renderWebcamDetectedStrip() {
+  const container = document.getElementById('webcam-quick-cards');
+  container.innerHTML = '';
+  const featured = ['crisp_oats', 'granola', 'corn_flakes', 'rice_cakes', 'oat_cookies', 'oats'];
+  featured.forEach((pid) => {
+    const product = PRODUCTS_CATALOG[pid];
+    const evalRes = evaluateProductStatus(pid, appState.activeProfile, appState.scannedOverrides);
+    const onList = isProductOnShoppingList(pid);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `webcam-product-chip status-${evalRes.status}`;
+    chip.innerHTML = `
+      <span class="item-status-dot ${evalRes.status}"></span>
+      <span>${product.name}</span>
+      ${onList ? '<span title="ברשימת הקניות">📋</span>' : ''}
+    `;
+    chip.addEventListener('click', () => openProductModal(pid));
+    container.appendChild(chip);
+  });
+}
+
+// ============================================================================
+// AR ROW-LEVEL CATEGORY FRAMES & FLASHING SHOPPING-LIST INDICATORS
+// ============================================================================
+
+function isProductOnShoppingList(productId) {
+  return appState.shoppingList.some((item) => {
+    if (item.checked) return false;
+    if (item.productId && item.productId === productId) return true;
+    const prod = PRODUCTS_CATALOG[productId];
+    if (!prod) return false;
+    const norm = item.name.toLowerCase();
+    return norm.includes(prod.name.toLowerCase()) || norm.includes(prod.hebrewName.toLowerCase());
+  });
+}
+
+function renderARFrames() {
+  const layer = document.getElementById('ar-frames-layer');
+  layer.innerHTML = '';
+  if (!appState.activeProfile) return;
+
+  // Track which productIds already got a flashing shopping-list badge (show once on primary group per product)
+  const badgedProducts = new Set();
+
+  SHELF_FRAMES.forEach((frame) => {
+    const product = PRODUCTS_CATALOG[frame.productId];
+    const evalRes = evaluateProductStatus(frame.productId, appState.activeProfile, appState.scannedOverrides);
+    const onList = isProductOnShoppingList(frame.productId);
+
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `ar-frame status-${evalRes.status}`;
+    el.dataset.frameId = frame.frameId;
+    el.dataset.productId = frame.productId;
+    el.setAttribute('aria-label', `${product.name} — ${evalRes.headline}`);
+
+    // Responsive percentage placement exact to Figma `1216 x 680` reference
+    el.style.left = `${(frame.x / SHELF_VIEWPORT_REF.width) * 100}%`;
+    el.style.top = `${(frame.y / SHELF_VIEWPORT_REF.height) * 100}%`;
+    el.style.width = `${(frame.w / SHELF_VIEWPORT_REF.width) * 100}%`;
+    el.style.height = `${(frame.h / SHELF_VIEWPORT_REF.height) * 100}%`;
+
+    const statusLabel = evalRes.status === 'green' ? 'בטוח' : evalRes.status === 'yellow' ? 'לא ידוע' : 'אסור';
+    el.innerHTML = `<span class="ar-frame-tag">${product.name} · ${statusLabel}</span>`;
+
+    // Flashing green indicator above products on the user's shopping list!
+    // (Shows on allowed/any listed shelf product, matching Figma's white-outlined green badge!)
+    if (onList && !badgedProducts.has(frame.productId)) {
+      badgedProducts.add(frame.productId);
+      const badge = document.createElement('span');
+      badge.className = 'list-flash-badge';
+      badge.title = 'פריט ברשימת הקניות שלך';
+      badge.innerHTML = `
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+          <rect x="9" y="3" width="6" height="4" rx="1" />
+          <path d="M9 12h6M9 16h4" />
+        </svg>
+      `;
+      el.appendChild(badge);
+    }
+
+    el.addEventListener('click', () => openProductModal(frame.productId));
+    layer.appendChild(el);
+  });
+
+  if (appState.cameraMode === 'webcam') {
+    renderWebcamDetectedStrip();
+  }
+}
+
+function initShelfPanning() {
+  const viewport = document.getElementById('shelf-pan-viewport');
+  let isDown = false;
+  let startX = 0;
+  let scrollLeft = 0;
+
+  viewport.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.ar-frame')) return;
+    isDown = true;
+    startX = e.pageX - viewport.offsetLeft;
+    scrollLeft = viewport.scrollLeft;
+  });
+  window.addEventListener('mouseup', () => { isDown = false; });
+  viewport.addEventListener('mousemove', (e) => {
+    if (!isDown) return;
+    e.preventDefault();
+    const x = e.pageX - viewport.offsetLeft;
+    viewport.scrollLeft = scrollLeft - (x - startX) * 1.2;
+  });
+
+  document.getElementById('btn-pan-left').addEventListener('click', () => {
+    viewport.scrollBy({ left: -240, behavior: 'smooth' });
+  });
+  document.getElementById('btn-pan-right').addEventListener('click', () => {
+    viewport.scrollBy({ left: 240, behavior: 'smooth' });
+  });
+}
+
+// ============================================================================
+// SHOPPING LIST (UPPER RIGHT PANEL — COLLAPSIBLE)
+// ============================================================================
+
+function renderShoppingList() {
+  const ul = document.getElementById('shopping-list-items');
+  const countEl = document.getElementById('shopping-list-count');
+  const activeCount = appState.shoppingList.filter((i) => !i.checked).length;
+  countEl.textContent = String(activeCount);
+
+  ul.innerHTML = '';
+  if (appState.shoppingList.length === 0) {
+    ul.innerHTML = `<li style="font-size:12px;color:#8C857D;text-align:center;padding:8px;">הרשימה ריקה — הוסיפו מוצרים למטה</li>`;
+    return;
+  }
+
+  appState.shoppingList.forEach((item) => {
+    let statusClass = 'neutral';
+    if (item.productId && appState.activeProfile) {
+      statusClass = evaluateProductStatus(item.productId, appState.activeProfile, appState.scannedOverrides).status;
+    }
+
+    const li = document.createElement('li');
+    li.className = `shopping-item${item.checked ? ' checked' : ''}`;
+    li.innerHTML = `
+      <label class="shopping-item-main">
+        <input type="checkbox" class="shopping-item-check" ${item.checked ? 'checked' : ''} />
+        <span class="item-status-dot ${statusClass}" title="התאמה לפרופיל"></span>
+        <span class="shopping-item-name">${escapeHtml(item.name)}</span>
+      </label>
+      <button type="button" class="shopping-item-remove" aria-label="הסר ${escapeHtml(item.name)}">×</button>
+    `;
+
+    li.querySelector('.shopping-item-check').addEventListener('change', (e) => {
+      item.checked = e.target.checked;
+      renderShoppingList();
+      renderARFrames();
+    });
+
+    li.querySelector('.shopping-item-remove').addEventListener('click', () => {
+      appState.shoppingList = appState.shoppingList.filter((x) => x.id !== item.id);
+      renderShoppingList();
+      renderARFrames();
+    });
+
+    ul.appendChild(li);
+  });
+}
+
+function addItemToShoppingList(name, explicitProductId = null) {
+  // Auto-match against shelf products if possible
+  let matchedPid = explicitProductId;
+  if (!matchedPid) {
+    const lower = name.toLowerCase();
+    for (const prod of Object.values(PRODUCTS_CATALOG)) {
+      if (lower.includes(prod.name.toLowerCase()) || lower.includes(prod.hebrewName.toLowerCase())) {
+        matchedPid = prod.id;
+        break;
+      }
+    }
+  }
+
+  const alreadyExists = appState.shoppingList.some(
+    (item) => item.name.toLowerCase() === name.toLowerCase() && !item.checked
+  );
+  if (alreadyExists) {
+    showToast(`"${name}" כבר נמצא ברשימת הקניות`);
+    return;
+  }
+
+  appState.shoppingList.unshift({
+    id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    productId: matchedPid,
+    category: matchedPid ? 'מעבר 4' : 'כללי',
+    checked: false,
+  });
+
+  renderShoppingList();
+  renderARFrames();
+  showToast(`"${name}" נוסף לרשימת הקניות ✓`);
+
+  // Check contextual AI pairing rules (e.g., Lasagna sheets -> Tomato Sauce!)
+  checkAIPairingTrigger(name);
+}
+
+// ============================================================================
+// AI SUGGESTIONS & CONVERSATIONAL ASSISTANT (LOWER RIGHT PANEL)
+// ============================================================================
+
+function buildInitialAIRecommendations() {
+  appState.aiRecommendations = [];
+  const p = appState.activeProfile;
+  if (!p) return;
+
+  // Find a suitable (green) product on the shelf to proactively recommend!
+  const safeShelfProducts = Object.values(PRODUCTS_CATALOG).filter(
+    (prod) => evaluateProductStatus(prod.id, p, appState.scannedOverrides).status === 'green'
+  );
+
+  if (safeShelfProducts.length > 0) {
+    const topPick = safeShelfProducts.find((x) => !isProductOnShoppingList(x.id)) || safeShelfProducts[0];
+    appState.aiRecommendations.push({
+      id: `rec_shelf_${topPick.id}`,
+      tag: 'זוהה על המדף · מתאים לך',
+      productId: topPick.id,
+      suggestionName: topPick.name,
+      text: `המצלמה זיהתה את <strong>${topPick.name}</strong> (${topPick.hebrewName}) במדף שלפניך — בטוח לחלוטין לפרופיל שלך!`,
+    });
+  }
+
+  // If account already has דפי לזניה (e.g. Noa), trigger tomato sauce pairing right away!
+  appState.shoppingList.forEach((item) => checkAIPairingTrigger(item.name, { silent: true }));
+}
+
+function checkAIPairingTrigger(addedItemName, { silent = false } = {}) {
+  const lower = addedItemName.toLowerCase();
+  for (const rule of AI_PAIRING_RULES) {
+    if (rule.triggerKeywords.some((kw) => lower.includes(kw))) {
+      const alreadyOnList = appState.shoppingList.some(
+        (i) => i.name.toLowerCase() === rule.suggestionName.toLowerCase()
+      );
+      const alreadySuggested = appState.aiRecommendations.some(
+        (r) => r.suggestionName === rule.suggestionName
+      );
+      if (!alreadyOnList && !alreadySuggested) {
+        appState.aiRecommendations.unshift({
+          id: `rec_pair_${Date.now()}`,
+          tag: 'המלצת AI חכמה',
+          productId: rule.productId,
+          suggestionName: rule.suggestionName,
+          text: rule.reason,
+        });
+        if (!silent) {
+          renderAIRecommendations();
+          showToast(`הצעת AI חדשה: ${rule.suggestionName}`);
+        }
+      }
+      break;
+    }
+  }
+}
+
+function renderAIRecommendations() {
+  const container = document.getElementById('ai-recommendations');
+  container.innerHTML = '';
+
+  appState.aiRecommendations.slice(0, 2).forEach((rec) => {
+    const card = document.createElement('div');
+    card.className = 'ai-rec-card';
+    card.innerHTML = `
+      <div class="ai-rec-top">
+        <span class="ai-rec-tag">✦ ${escapeHtml(rec.tag)}</span>
+        <button type="button" class="ai-rec-dismiss" aria-label="סגור המלצה">✕</button>
+      </div>
+      <div class="ai-rec-text">${rec.text}</div>
+      <div class="ai-rec-actions">
+        <button type="button" class="btn-rec-add">+ הוסף לרשימה</button>
+        ${rec.productId ? '<button type="button" class="btn-rec-inspect">הצג על המדף</button>' : ''}
+      </div>
+    `;
+
+    card.querySelector('.ai-rec-dismiss').addEventListener('click', () => {
+      appState.aiRecommendations = appState.aiRecommendations.filter((r) => r.id !== rec.id);
+      renderAIRecommendations();
+    });
+
+    card.querySelector('.btn-rec-add').addEventListener('click', () => {
+      appState.aiRecommendations = appState.aiRecommendations.filter((r) => r.id !== rec.id);
+      addItemToShoppingList(rec.suggestionName, rec.productId || null);
+      renderAIRecommendations();
+    });
+
+    const inspectBtn = card.querySelector('.btn-rec-inspect');
+    if (inspectBtn && rec.productId) {
+      inspectBtn.addEventListener('click', () => {
+        highlightProductOnShelf(rec.productId);
+        openProductModal(rec.productId);
+      });
+    }
+
+    container.appendChild(card);
+  });
+}
+
+function renderAISuggestedQuestions() {
+  const container = document.getElementById('ai-question-chips');
+  container.innerHTML = '';
+  AI_SUGGESTED_QUESTIONS.forEach((q) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ai-chip-btn';
+    btn.textContent = q.label;
+    btn.addEventListener('click', () => handleUserAIQuestion(q.label));
+    container.appendChild(btn);
+  });
+}
+
+function handleUserAIQuestion(questionText) {
+  appState.chatMessages.push({ role: 'user', text: questionText });
+  const answer = generateProfileAwareAnswer(questionText);
+  appState.chatMessages.push({ role: 'ai', text: answer });
+  renderChatThread();
+
+  const scrollArea = document.getElementById('ai-scroll-area');
+  scrollArea.scrollTop = scrollArea.scrollHeight;
+}
+
+function generateProfileAwareAnswer(q) {
+  const lower = q.toLowerCase();
+  const profile = appState.activeProfile;
+  const allProducts = Object.values(PRODUCTS_CATALOG);
+  const byStatus = { green: [], yellow: [], red: [] };
+
+  allProducts.forEach((prod) => {
+    const res = evaluateProductStatus(prod.id, profile, appState.scannedOverrides);
+    byStatus[res.status].push({ prod, res });
+  });
+
+  if (lower.includes('גרנולה') || lower.includes('granola') || lower.includes('באדום')) {
+    const gran = evaluateProductStatus('granola', profile, appState.scannedOverrides);
+    if (gran.status === 'red') {
+      return `הגרנולה מסומנת באדום כי היא מכילה רכיבים שאסורים לפרופיל שלך: ${gran.detail} חלופה בטוחה על המדף שמעליה היא Crisp Oats (₪14.90).`;
+    }
+    return `עבור הפרופיל הנוכחי שלך, הגרנולה כרגע בסטטוס ${gran.headline}.`;
+  }
+
+  if (lower.includes('השווה') || lower.includes('crisp') || lower.includes('rice')) {
+    const c = PRODUCTS_CATALOG.crisp_oats;
+    const r = PRODUCTS_CATALOG.rice_cakes;
+    return `השוואה מהירה: Crisp Oats (₪${c.price.toFixed(2)}) — ${c.nutrition.calories} קל׳, ${c.nutrition.protein}g חלבון, ${c.nutrition.fiber}g סיבים. לעומתו Rice Cakes (₪${r.price.toFixed(2)}) — רק ${r.nutrition.calories} קל׳ ו-${r.nutrition.sodium} מ״ג נתרן למנה.`;
+  }
+
+  if (lower.includes('חלבון') || lower.includes('protein')) {
+    const safeSorted = [...byStatus.green].sort((a, b) => b.prod.nutrition.protein - a.prod.nutrition.protein);
+    if (safeSorted.length > 0) {
+      const best = safeSorted[0].prod;
+      return `המוצר הכי עתיר חלבון שמותר לפרופיל שלך על המדף הוא ${best.name} (${best.nutrition.protein} גרם חלבון למנה, ₪${best.price.toFixed(2)}).`;
+    }
+    return 'כרגע אין מוצר ירוק עתיר חלבון במדף זה — אפשר לסרוק את פחיות ה-Oats (5g חלבון) כדי לאמת רכיבים.';
+  }
+
+  if (lower.includes('בטוח') || lower.includes('מותר') || lower.includes('חלופה')) {
+    if (byStatus.green.length === 0) {
+      return 'כרגע אין מוצרים ירוקים במדף לפי המגבלות שנבחרו. נסו לסרוק מוצר צהוב לבדיקת תווית הרכיבים.';
+    }
+    const list = byStatus.green.map((x) => `${x.prod.name} (₪${x.prod.price.toFixed(2)})`).join(', ');
+    return `המוצרים הבטוחים (בירוק) לפרופיל שלך על המדף: ${list}. הקישו על כל מסגרת ירוקה לערכים תזונתיים מלאים.`;
+  }
+
+  if (lower.includes('צהוב') || lower.includes('לא ידוע') || lower.includes('קורנפלקס') || lower.includes('corn')) {
+    return 'מוצרים בצהוב (כמו Corn Flakes מיובא או פחיות Oats) הם מוצרים שמידע האלרגנים שלהם לא אומת מהחזית. הקישו עליהם ולחצו "קרב לסורק לבדיקת הרכיבים" כדי לסרוק את התווית ולקבל תשובה ודאית!';
+  }
+
+  return `לפי הפרופיל של ${profile.displayName}: יש ${byStatus.green.length} קטגוריות בטוחות (ירוק), ${byStatus.yellow.length} לבדיקה (צהוב) ו-${byStatus.red.length} אסורות (אדום). אפשר גם להוסיף "דפי לזניה" לרשימה כדי לראות המלצת התאמה חכמה!`;
+}
+
+function renderChatThread() {
+  const thread = document.getElementById('ai-chat-thread');
+  thread.innerHTML = '';
+  appState.chatMessages.forEach((msg) => {
+    const div = document.createElement('div');
+    div.className = `chat-msg ${msg.role}`;
+    div.textContent = msg.text;
+    thread.appendChild(div);
+  });
+}
+
+// ============================================================================
+// POP-UPS: PROFILE, PRODUCT DETAILS (GREEN/YELLOW/RED), ALTERNATIVES, SCANNER
+// ============================================================================
+
+function initModals() {
+  // Profile Modal
+  document.getElementById('btn-close-profile').addEventListener('click', closeAllModals);
+  document.getElementById('btn-profile-done').addEventListener('click', closeAllModals);
+  document.getElementById('btn-profile-switch-user').addEventListener('click', returnToEntryScreen);
+  document.getElementById('profile-custom-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('profile-custom-input');
+    const val = input.value.trim();
+    if (!val || !appState.activeProfile) return;
+    if (!appState.activeProfile.customRestrictions.includes(val)) {
+      appState.activeProfile.customRestrictions.push(val);
+      onProfileRestrictionsChanged();
+      renderProfileModalContent();
+    }
+    input.value = '';
+  });
+
+  // Product Details Modal
+  document.getElementById('btn-close-product').addEventListener('click', closeAllModals);
+  document.getElementById('btn-pm-toggle-list').addEventListener('click', () => {
+    const pid = appState.activeProductId;
+    if (!pid) return;
+    const prod = PRODUCTS_CATALOG[pid];
+    if (isProductOnShoppingList(pid)) {
+      appState.shoppingList = appState.shoppingList.filter(
+        (item) => item.productId !== pid && item.name.toLowerCase() !== prod.name.toLowerCase()
+      );
+      showToast(`${prod.name} הוסר מרשימת הקניות`);
+    } else {
+      addItemToShoppingList(prod.name, pid);
+    }
+    renderShoppingList();
+    renderARFrames();
+    updateProductModalListBtn(pid);
+  });
+
+  // Safe Alternatives Modal
+  document.getElementById('btn-alt-back').addEventListener('click', () => {
+    document.getElementById('alternatives-modal-backdrop').classList.add('hidden');
+    if (appState.activeRedSourceProductId) {
+      openProductModal(appState.activeRedSourceProductId);
+    }
+  });
+  document.getElementById('btn-alt-close').addEventListener('click', closeAllModals);
+
+  // Ingredient Scanner Modal
+  document.getElementById('btn-close-scanner').addEventListener('click', () => {
+    stopScannerTimer();
+    closeAllModals();
+  });
+  document.getElementById('btn-scanner-apply').addEventListener('click', () => {
+    const pid = appState.activeProductId;
+    if (!pid) return;
+    appState.scannedOverrides[pid] = true;
+    renderARFrames();
+    renderShoppingList();
+    document.getElementById('scanner-modal-backdrop').classList.add('hidden');
+    openProductModal(pid);
+    showToast(`סטטוס ${PRODUCTS_CATALOG[pid].name} עודכן בזמן אמת על המדף ✓`);
+  });
+
+  // Backdrop click / Escape closes active modal
+  ['profile-modal-backdrop', 'product-modal-backdrop', 'alternatives-modal-backdrop', 'scanner-modal-backdrop'].forEach((id) => {
+    document.getElementById(id).addEventListener('click', (e) => {
+      if (e.target.id === id) {
+        stopScannerTimer();
+        closeAllModals();
+      }
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      stopScannerTimer();
+      closeAllModals();
+    }
+  });
+}
+
+function closeAllModals() {
+  document.getElementById('profile-modal-backdrop').classList.add('hidden');
+  document.getElementById('product-modal-backdrop').classList.add('hidden');
+  document.getElementById('alternatives-modal-backdrop').classList.add('hidden');
+  document.getElementById('scanner-modal-backdrop').classList.add('hidden');
+}
+
+// --- Profile Details Pop-up ---
+function openProfileModal() {
+  renderProfileModalContent();
+  document.getElementById('profile-modal-backdrop').classList.remove('hidden');
+}
+
+function renderProfileModalContent() {
+  const p = appState.activeProfile;
+  if (!p) return;
+
+  const membersEl = document.getElementById('profile-members-list');
+  membersEl.innerHTML = '';
+  p.members.forEach((m) => {
+    const card = document.createElement('div');
+    card.className = 'profile-member-card';
+    card.innerHTML = `
+      <div class="member-avatar" style="background:${m.color}">${escapeHtml(m.initial)}</div>
+      <div>
+        <div class="member-name">${escapeHtml(m.name)}</div>
+        <div class="member-desc">${escapeHtml(m.summary)}</div>
+      </div>
+    `;
+    membersEl.appendChild(card);
+  });
+
+  const grid = document.getElementById('profile-restrictions-grid');
+  grid.innerHTML = '';
+  RESTRICTION_CATALOG.forEach((r) => {
+    const active = p.restrictions.includes(r.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `restriction-chip${active ? ' active' : ''}`;
+    btn.innerHTML = `<span class="restriction-check">✓</span><span>${r.label}</span>`;
+    btn.addEventListener('click', () => {
+      if (p.restrictions.includes(r.id)) {
+        p.restrictions = p.restrictions.filter((id) => id !== r.id);
+      } else {
+        p.restrictions.push(r.id);
+      }
+      onProfileRestrictionsChanged();
+      renderProfileModalContent();
+    });
+    grid.appendChild(btn);
+  });
+
+  const customTags = document.getElementById('profile-custom-tags');
+  customTags.innerHTML = '';
+  p.customRestrictions.forEach((term) => {
+    const pill = document.createElement('span');
+    pill.className = 'custom-tag-pill';
+    pill.innerHTML = `<span>ללא ${escapeHtml(term)}</span><button type="button" class="custom-tag-remove">×</button>`;
+    pill.querySelector('.custom-tag-remove').addEventListener('click', () => {
+      p.customRestrictions = p.customRestrictions.filter((t) => t !== term);
+      onProfileRestrictionsChanged();
+      renderProfileModalContent();
+    });
+    customTags.appendChild(pill);
+  });
+}
+
+function onProfileRestrictionsChanged() {
+  updateTopBarProfile();
+  renderARFrames();
+  renderShoppingList();
+  buildInitialAIRecommendations();
+  renderAIRecommendations();
+}
+
+// --- Product Details Pop-up (Green / Yellow / Red) ---
+function openProductModal(productId) {
+  const product = PRODUCTS_CATALOG[productId];
+  if (!product) return;
+  appState.activeProductId = productId;
+
+  const evalRes = evaluateProductStatus(productId, appState.activeProfile, appState.scannedOverrides);
+
+  document.getElementById('pm-aisle-pill').textContent = `מעבר 4 · ${appState.activeProfile.displayName}`;
+  document.getElementById('pm-title').textContent = product.name;
+  document.getElementById('pm-subtitle').textContent = product.subtitle;
+
+  const banner = document.getElementById('pm-status-banner');
+  banner.className = `popup-status-banner status-${evalRes.status}`;
+  document.getElementById('pm-status-headline').textContent = evalRes.headline;
+  document.getElementById('pm-status-detail').textContent = evalRes.detail;
+
+  // Nutrition vs Yellow Guidance per Product Specification
+  const nutritionBlock = document.getElementById('pm-nutrition-block');
+  const guidanceBlock = document.getElementById('pm-guidance-block');
+
+  if (evalRes.status === 'yellow') {
+    nutritionBlock.classList.add('hidden');
+    guidanceBlock.classList.remove('hidden');
+    document.getElementById('pm-guidance-text').textContent =
+      product.uncertainGuidance || 'בדקו את הרכיבים ואת אזהרות האלרגנים על האריזה לפני שמכניסים לסל.';
+  } else {
+    guidanceBlock.classList.add('hidden');
+    nutritionBlock.classList.remove('hidden');
+    document.getElementById('pm-nutrition-label').textContent = `ערכים למנה (${product.servingSize}):`;
+    document.getElementById('pm-nutrition-values').textContent = product.nutritionLine;
+  }
+
+  document.getElementById('pm-price').textContent = `₪${product.price.toFixed(2)}`;
+  updateProductModalListBtn(productId);
+
+  // Action Button per Product Specification
+  const ctaBtn = document.getElementById('btn-pm-action');
+  if (evalRes.status === 'yellow') {
+    ctaBtn.classList.remove('hidden');
+    ctaBtn.textContent = 'קרב לסורק לבדיקת הרכיבים';
+    ctaBtn.onclick = () => openIngredientScannerModal(productId);
+  } else if (evalRes.status === 'red') {
+    ctaBtn.classList.remove('hidden');
+    ctaBtn.textContent = 'הצג חלופות בטוחות על המדף';
+    ctaBtn.onclick = () => openSafeAlternativesModal(productId);
+  } else {
+    ctaBtn.classList.add('hidden');
+    ctaBtn.onclick = null;
+  }
+
+  document.getElementById('pm-image-caption').textContent = product.hebrewName;
+  document.getElementById('pm-image-sub').textContent = product.aisleText;
+  drawProductCropToCanvas(document.getElementById('pm-crop-canvas'), product);
+
+  document.getElementById('product-modal-backdrop').classList.remove('hidden');
+}
+
+function updateProductModalListBtn(productId) {
+  const btn = document.getElementById('btn-pm-toggle-list');
+  const inList = isProductOnShoppingList(productId);
+  btn.classList.toggle('in-list', inList);
+  btn.textContent = inList ? '✓ ברשימת הקניות' : '+ הוסף לרשימה';
+}
+
+// --- Safe Alternatives Pop-up (Red -> Screen 5 replacement) ---
+function openSafeAlternativesModal(sourceProductId) {
+  const sourceProduct = PRODUCTS_CATALOG[sourceProductId];
+  if (!sourceProduct) return;
+
+  appState.activeRedSourceProductId = sourceProductId;
+  document.getElementById('product-modal-backdrop').classList.add('hidden');
+
+  // Collect all currently GREEN (permitted) alternatives on the shelf
+  const candidateIds = [
+    ...(sourceProduct.alternatives || []),
+    ...Object.keys(PRODUCTS_CATALOG),
+  ];
+  const uniqueSafe = [];
+  for (const cid of candidateIds) {
+    if (cid === sourceProductId || uniqueSafe.includes(cid)) continue;
+    const ev = evaluateProductStatus(cid, appState.activeProfile, appState.scannedOverrides);
+    if (ev.status === 'green') uniqueSafe.push(cid);
+    if (uniqueSafe.length >= 2) break;
+  }
+
+  document.getElementById('alt-aisle-pill').textContent = `מעבר 4 · ${appState.activeProfile.displayName}`;
+  document.getElementById('alt-title').textContent = `חלופה ל־${sourceProduct.name}`;
+  document.getElementById('alt-subtitle').textContent =
+    `המוצר המקורי מסומן כאסור לפרופיל של ${appState.activeProfile.displayName}`;
+  document.getElementById('alt-count-pill').textContent =
+    uniqueSafe.length === 1 ? 'חלופה אחת' : `${uniqueSafe.length} חלופות בטוחות`;
+
+  const grid = document.getElementById('alt-cards-grid');
+  grid.innerHTML = '';
+
+  if (uniqueSafe.length === 0) {
+    grid.innerHTML = `<div class="alt-item-card"><p style="font-size:14px;color:#6B655E;">לא נמצאו חלופות מותרות במדף זה עבור ההגבלות הנוכחיות.</p></div>`;
+  } else {
+    uniqueSafe.forEach((altId) => {
+      const alt = PRODUCTS_CATALOG[altId];
+      const ev = evaluateProductStatus(altId, appState.activeProfile, appState.scannedOverrides);
+      const card = document.createElement('div');
+      card.className = 'alt-item-card';
+      card.innerHTML = `
+        <div class="alt-item-top">
+          <canvas class="alt-thumb-canvas" width="90" height="108"></canvas>
+          <div class="alt-item-meta">
+            <h3>${alt.name}</h3>
+            <div style="font-size:13px;color:#6B655E;">${alt.subtitle} · ₪${alt.price.toFixed(2)}</div>
+            <span class="alt-safe-pill">${ev.headline}</span>
+          </div>
+        </div>
+        <div class="alt-location-box">
+          <div class="alt-loc-label">מיקום על המדף</div>
+          <div class="alt-loc-main">${alt.shelfLocation}</div>
+          <div class="alt-loc-detail">${alt.shelfLocationDetail}</div>
+        </div>
+        <div class="alt-item-actions">
+          <button type="button" class="btn-primary small" style="flex:1;" data-action="locate">אתר על המדף</button>
+          <button type="button" class="btn-outline-teal small" data-action="add">+ הוסף לרשימה</button>
+        </div>
+      `;
+
+      drawProductCropToCanvas(card.querySelector('.alt-thumb-canvas'), alt);
+
+      card.querySelector('[data-action="locate"]').addEventListener('click', () => {
+        closeAllModals();
+        highlightProductOnShelf(altId);
+      });
+      card.querySelector('[data-action="add"]').addEventListener('click', () => {
+        addItemToShoppingList(alt.name, altId);
+      });
+
+      grid.appendChild(card);
+    });
+  }
+
+  document.getElementById('alternatives-modal-backdrop').classList.remove('hidden');
+}
+
+// --- Close-up Ingredient Label Scanner Pop-up (Yellow -> Live Scan -> Flips Green or Red!) ---
+function openIngredientScannerModal(productId) {
+  const product = PRODUCTS_CATALOG[productId];
+  if (!product) return;
+
+  appState.activeProductId = productId;
+  document.getElementById('product-modal-backdrop').classList.add('hidden');
+
+  document.getElementById('scanner-product-pill').textContent = product.name;
+  document.getElementById('scanner-label-text').textContent =
+    product.scannedIngredientsText || product.ingredientsSummary;
+  document.getElementById('scanner-title').textContent = 'סורק רשימת רכיבים ואלרגנים...';
+  document.getElementById('scanner-progress-text').textContent = 'אנא החזיקו את תווית הרכיבים מול סורק העגלה...';
+
+  const fill = document.getElementById('scanner-progress-fill');
+  const resultBox = document.getElementById('scanner-result-box');
+  const laser = document.getElementById('scanner-laser');
+  fill.style.width = '10%';
+  resultBox.classList.add('hidden');
+  laser.classList.remove('hidden');
+
+  // If live webcam is running, mirror it subtly in the scanner viewport!
+  const scannerVideo = document.getElementById('scanner-video');
+  if (appState.webcamStream) {
+    scannerVideo.srcObject = appState.webcamStream;
+    scannerVideo.classList.remove('hidden');
+  } else {
+    scannerVideo.classList.add('hidden');
+  }
+
+  document.getElementById('scanner-modal-backdrop').classList.remove('hidden');
+
+  // Animated OCR scanning sequence -> evaluates scanned allergens live!
+  stopScannerTimer();
+  let progress = 15;
+  appState.scannerTimer = setInterval(() => {
+    progress += 22;
+    fill.style.width = `${Math.min(progress, 100)}%`;
+
+    if (progress >= 100) {
+      stopScannerTimer();
+      laser.classList.add('hidden');
+
+      const previewOverrides = { ...appState.scannedOverrides, [productId]: true };
+      const verdict = evaluateProductStatus(productId, appState.activeProfile, previewOverrides);
+
+      document.getElementById('scanner-title').textContent = 'בדיקת הרכיבים הושלמה!';
+      document.getElementById('scanner-progress-text').textContent = 'התווית נותחה בהצלחה והוצלבה מול הפרופיל שלך:';
+
+      const badge = document.getElementById('scanner-result-badge');
+      badge.className = `scanner-result-badge ${verdict.status === 'green' ? 'green' : 'red'}`;
+      badge.textContent = verdict.status === 'green' ? `✓ ${verdict.headline}` : `✕ ${verdict.headline}`;
+      document.getElementById('scanner-result-detail').textContent =
+        verdict.status === 'green'
+          ? 'הרכיבים אומתו — המוצר נקי מהאלרגנים והמגבלות שלך ויסומן מעתה בירוק.'
+          : `${verdict.detail} המוצר יעודכן מעתה לאדום על המדף.`;
+
+      resultBox.classList.remove('hidden');
+    }
+  }, 360);
+}
+
+function stopScannerTimer() {
+  if (appState.scannerTimer) {
+    clearInterval(appState.scannerTimer);
+    appState.scannerTimer = null;
+  }
+}
+
+// ============================================================================
+// UTILITIES: CANVAS PRODUCT CROPPER, HIGHLIGHT PULSE, A11Y & TOAST
+// ============================================================================
+
+function drawProductCropToCanvas(canvas, product) {
+  if (!canvas || !product) return;
+  const ctx = canvas.getContext('2d');
+  const img = document.getElementById('shelf-photo');
+
+  const draw = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!img || !img.naturalWidth) {
+      ctx.fillStyle = '#E7F3EE';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#2F7D6E';
+      ctx.font = 'bold 18px Heebo, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(product.name, canvas.width / 2, canvas.height / 2);
+      return;
+    }
+
+    const scaleX = img.naturalWidth / SHELF_VIEWPORT_REF.width;
+    const scaleY = img.naturalHeight / SHELF_VIEWPORT_REF.height;
+    const pad = 10;
+    const sx = Math.max(0, (product.cropBox.x - pad) * scaleX);
+    const sy = Math.max(0, (product.cropBox.y - pad) * scaleY);
+    const sw = Math.min(img.naturalWidth - sx, (product.cropBox.w + pad * 2) * scaleX);
+    const sh = Math.min(img.naturalHeight - sy, (product.cropBox.h + pad * 2) * scaleY);
+
+    // Maintain aspect ratio with crisp cover crop
+    const srcRatio = sw / sh;
+    const dstRatio = canvas.width / canvas.height;
+    let dw = canvas.width;
+    let dh = canvas.height;
+    let dx = 0;
+    let dy = 0;
+    if (srcRatio > dstRatio) {
+      dw = dh * srcRatio;
+      dx = (canvas.width - dw) / 2;
+    } else {
+      dh = dw / srcRatio;
+      dy = (canvas.height - dh) / 2;
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+  };
+
+  if (img && img.complete && img.naturalWidth > 0) {
+    draw();
+  } else if (img) {
+    img.addEventListener('load', draw, { once: true });
+  }
+}
+
+function highlightProductOnShelf(productId) {
+  if (appState.cameraMode !== 'shelf') {
+    activateCameraMode('shelf', { autoFallback: false });
+  }
+  const frameEl = document.querySelector(`.ar-frame[data-product-id="${productId}"]`);
+  if (frameEl) {
+    frameEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    frameEl.classList.remove('highlight-pulse');
+    void frameEl.offsetWidth;
+    frameEl.classList.add('highlight-pulse');
+    setTimeout(() => frameEl.classList.remove('highlight-pulse'), 3600);
+  }
+}
+
+function toggleA11y() {
+  appState.a11yLarge = !appState.a11yLarge;
+  document.body.classList.toggle('a11y-large', appState.a11yLarge);
+  document.getElementById('btn-a11y-entry').setAttribute('aria-pressed', String(appState.a11yLarge));
+  document.getElementById('btn-a11y-scan').setAttribute('aria-pressed', String(appState.a11yLarge));
+}
+
+let toastTimer = null;
+function showToast(message) {
+  const el = document.getElementById('toast-snackbar');
+  el.textContent = message;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

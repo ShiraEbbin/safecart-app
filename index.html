@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>סל-בטוח — סריקת מדף חכמה לעגלת קניות</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@700;900&family=Heebo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="kiosk-shell" id="kiosk-shell">
+
+    <!-- ============================================================
+         SCREEN 1: ENTRY SCREEN (הגעה לעגלה — כניסה / קנייה כאורח)
+         ============================================================ -->
+    <section class="screen screen-entry active" id="screen-entry" aria-label="מסך כניסה">
+      <header class="entry-topbar">
+        <div class="brand-lockup">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9" cy="20" r="1.5" />
+              <circle cx="18" cy="20" r="1.5" />
+              <path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 2-1.5L21.5 7H6.2" />
+            </svg>
+          </div>
+          <span class="brand-title">סל-בטוח</span>
+          <span class="cart-badge">עגלה 14</span>
+        </div>
+
+        <div class="entry-topbar-controls">
+          <button class="pill-control" id="btn-entry-help" type="button">עזרה</button>
+          <button class="pill-control" id="btn-a11y-entry" type="button" aria-pressed="false">נגישות Aa+</button>
+          <span class="pill-control battery-pill" aria-label="סוללה 94%">94%</span>
+        </div>
+      </header>
+
+      <main class="entry-grid">
+        <!-- Right column in RTL: Welcome, Account Login & Guest Mode -->
+        <div class="entry-right">
+          <div class="entry-hero-text">
+            <h1>שלום, ברוכים הבאים</h1>
+            <p>קרבו את הטלפון לידית או בחרו מגבלות כאורח כדי להתחיל סריקת מדף בטוחה ומותאמת אישית.</p>
+          </div>
+
+          <!-- Card 1: Personal Account / NFC Login -->
+          <div class="surface-card account-card">
+            <div class="account-card-content">
+              <div class="account-card-text">
+                <h2>הצמידו טלפון לידית</h2>
+                <p>הפרופיל האישי, רשימת הקניות וההעדפות יוטענו אוטומטית.</p>
+
+                <!-- Quick Demo Account Switcher -->
+                <div class="demo-accounts-row" role="radiogroup" aria-label="בחירת חשבון לדוגמה">
+                  <button type="button" class="account-chip selected" data-account-id="shira_yonatan">
+                    <span class="chip-dot" style="background:#2F7D6E"></span>
+                    שירה ויונתן (גלוטן + פיסטוק)
+                  </button>
+                  <button type="button" class="account-chip" data-account-id="daniel_fitness">
+                    <span class="chip-dot" style="background:#7C3AED"></span>
+                    דניאל (עתיר חלבון + דל סוכר)
+                  </button>
+                  <button type="button" class="account-chip" data-account-id="noa_heart">
+                    <span class="chip-dot" style="background:#0284C7"></span>
+                    נועה (דל נתרן + ללא לקטוז)
+                  </button>
+                </div>
+
+                <div class="account-cta-row">
+                  <button type="button" class="btn-primary" id="btn-nfc-login">
+                    <span class="nfc-pulse-dot" aria-hidden="true"></span>
+                    הפעלת חיבור NFC וכניסה
+                  </button>
+                  <button type="button" class="btn-secondary" id="btn-qr-login">קוד QR</button>
+                </div>
+              </div>
+
+              <div class="nfc-visual-box">
+                <img src="assets/nfc-illustration.png" alt="הצמדת טלפון לידית העגלה" class="nfc-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                <div class="nfc-fallback" style="display:none;" aria-hidden="true">
+                  <div class="nfc-waves"></div>
+                  <span>NFC</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Quick Shop as Guest -->
+          <div class="surface-card guest-card">
+            <div class="guest-header">
+              <h2>קנייה מהירה כאורח · ללא אפליקציה</h2>
+              <span class="guest-hint">בחרו מה לסנן או הוסיפו מגבלה אישית</span>
+            </div>
+
+            <div class="guest-chips" id="guest-restriction-chips" role="group" aria-label="בחירת מגבלות תזונתיות כאורח">
+              <!-- Populated dynamically from RESTRICTION_CATALOG -->
+            </div>
+
+            <div class="guest-custom-row">
+              <div class="custom-input-wrap">
+                <input
+                  type="text"
+                  id="guest-custom-input"
+                  class="text-input"
+                  placeholder="הוסיפו מגבלה נוספת (למשל: דבש, שומשום, סויה)..."
+                  autocomplete="off"
+                />
+                <button type="button" class="btn-soft-add" id="btn-add-custom-restriction">+ הוסף</button>
+              </div>
+              <button type="button" class="btn-outline-teal" id="btn-guest-start">התחילו כאורח ←</button>
+            </div>
+
+            <div class="custom-tags-list" id="guest-custom-tags" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <!-- Left column in RTL: Basket visual card matching Figma Screen 1 -->
+        <aside class="entry-left">
+          <div class="basket-showcase-card">
+            <div class="basket-artwork-wrap">
+              <div class="basket-glow-ring" aria-hidden="true"></div>
+              <img src="assets/basket-illustration.png" alt="סל קניות חכם" class="basket-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+              <div class="basket-fallback" style="display:none;" aria-hidden="true">🛒</div>
+            </div>
+            <div class="basket-status-footer">
+              <span class="status-pill-soft">
+                <span class="status-dot-green"></span>
+                הסל ריק · העגלה מוכנה לסריקה
+              </span>
+            </div>
+          </div>
+        </aside>
+      </main>
+      <div class="bottom-accent-bar"></div>
+    </section>
+
+    <!-- ============================================================
+         SCREEN 2: SHELF SCANNING SCREEN (80% Camera + 20% Right Menu)
+         ============================================================ -->
+    <section class="screen screen-scan" id="screen-scan" aria-label="מסך סריקת מדף">
+
+      <!-- Narrow Top Menu (outside camera view) -->
+      <header class="scan-topbar">
+        <!-- Right side in RTL: Brand & Camera Status -->
+        <div class="scan-topbar-right">
+          <div class="brand-lockup compact">
+            <div class="brand-icon small" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="9" cy="20" r="1.5" />
+                <circle cx="18" cy="20" r="1.5" />
+                <path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 2-1.5L21.5 7H6.2" />
+              </svg>
+            </div>
+            <span class="brand-title">סל-בטוח</span>
+          </div>
+
+          <span class="aisle-pill" id="scan-aisle-pill">
+            <span class="live-dot"></span>
+            <span id="scan-profile-label">מעבר 4 · שירה ויונתן</span>
+          </span>
+
+          <!-- Camera Mode Switcher (Real Webcam first + Figma Shelf Fallback) -->
+          <div class="camera-mode-toggle" role="group" aria-label="מצב מצלמה">
+            <button type="button" class="cam-mode-btn active" id="btn-mode-webcam" title="מצלמה חיה (Webcam)">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M23 7l-7 5 7 5V7z" />
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+              </svg>
+              מצלמה חיה
+            </button>
+            <button type="button" class="cam-mode-btn" id="btn-mode-shelf" title="מדף סופרמרקט הדגמה">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="3" y1="9" x2="21" y2="9" />
+                <line x1="3" y1="15" x2="21" y2="15" />
+              </svg>
+              מדף הדגמה
+            </button>
+          </div>
+        </div>
+
+        <!-- Left side in RTL: Profile Silhouette button + Return to Entry Screen -->
+        <div class="scan-topbar-left">
+          <button type="button" class="pill-control" id="btn-a11y-scan" aria-pressed="false">נגישות Aa+</button>
+
+          <!-- Circular Profile Silhouette Button (per Product Spec) -->
+          <button type="button" class="profile-circle-btn" id="btn-profile-popup" aria-label="פרטי פרופיל והגבלות תזונה" title="פרטי פרופיל והגבלות">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+            <span class="profile-restriction-count" id="profile-count-badge">2</span>
+          </button>
+
+          <!-- Return to Previous/Entry Screen button on the left side (per Product Spec) -->
+          <button type="button" class="btn-return-entry" id="btn-return-entry" title="חזרה למסך הכניסה והחלפת משתמש">
+            <span>חזרה למסך הכניסה</span>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Split Workspace: Right 20% Side Menu + Left 80% Camera View -->
+      <main class="scan-workspace">
+
+        <!-- RIGHT SIDE MENU (~20% of screen): Upper Collapsible Shopping List + Lower Expanding AI Suggestions -->
+        <aside class="side-menu" id="side-menu" aria-label="תפריט צד — רשימת קניות והצעות AI">
+
+          <!-- UPPER SECTION: COLLAPSIBLE SHOPPING LIST -->
+          <section class="menu-panel shopping-list-panel" id="shopping-list-panel" aria-label="רשימת קניות">
+            <button type="button" class="panel-collapse-header" id="btn-toggle-shopping-list" aria-expanded="true" aria-controls="shopping-list-body">
+              <div class="panel-header-title">
+                <span class="list-icon-mini" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                    <rect x="9" y="3" width="6" height="4" rx="1" />
+                    <path d="M9 12h6M9 16h4" />
+                  </svg>
+                </span>
+                <span class="panel-title-text">רשימת קניות</span>
+                <span class="list-count-pill" id="shopping-list-count">4</span>
+              </div>
+              <!-- Up arrow when expanded; inverted triangle ▼ when collapsed -->
+              <span class="collapse-triangle" id="shopping-list-triangle" aria-hidden="true">▲</span>
+            </button>
+
+            <div class="shopping-list-body" id="shopping-list-body">
+              <ul class="shopping-list-items" id="shopping-list-items">
+                <!-- Populated dynamically -->
+              </ul>
+
+              <form class="add-item-form" id="add-item-form">
+                <input
+                  type="text"
+                  id="add-item-input"
+                  class="mini-input"
+                  placeholder="הוסף פריט (למשל: דפי לזניה)..."
+                  autocomplete="off"
+                />
+                <button type="submit" class="mini-add-btn" aria-label="הוסף לרשימה">+</button>
+              </form>
+            </div>
+          </section>
+
+          <!-- LOWER SECTION: AI SUGGESTIONS & CHAT (expands to fill space when list collapses!) -->
+          <section class="menu-panel ai-panel" id="ai-panel" aria-label="הצעות AI ועוזר הקניות">
+            <div class="ai-panel-header">
+              <div class="ai-title-wrap">
+                <span class="ai-sparkle-badge" aria-hidden="true">✦</span>
+                <div>
+                  <h2 class="ai-panel-title">הצעות AI ועוזר קניות</h2>
+                  <span class="ai-panel-sub">סל-בטוח · מותאם לפרופיל</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scrollable AI Recommendations + Chat Feed -->
+            <div class="ai-scroll-area" id="ai-scroll-area">
+              <!-- Live Contextual Recommendations (camera & session triggered) -->
+              <div class="ai-recommendations" id="ai-recommendations" aria-live="polite">
+                <!-- Populated dynamically -->
+              </div>
+
+              <!-- Quick Suggested Questions -->
+              <div class="ai-suggestions-block" id="ai-suggestions-block">
+                <div class="ai-section-label">שאלות מוצעות</div>
+                <div class="ai-question-chips" id="ai-question-chips">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+
+              <!-- Interactive Q&A Chat Messages -->
+              <div class="ai-chat-thread" id="ai-chat-thread" aria-live="polite">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+
+            <!-- Question Input Bar -->
+            <form class="ai-input-bar" id="ai-chat-form">
+              <input
+                type="text"
+                id="ai-chat-input"
+                class="ai-text-input"
+                placeholder="שאלו על מוצר במדף..."
+                autocomplete="off"
+              />
+              <button type="submit" class="ai-send-btn" aria-label="שלח שאלה">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5" />
+                  <polyline points="5 12 12 5 19 12" />
+                </svg>
+              </button>
+            </form>
+          </section>
+        </aside>
+
+        <!-- LEFT CAMERA VIEW (~80% of screen): Real Webcam First + Interactive Figma 360° Shelf Fallback -->
+        <section class="camera-stage" id="camera-stage" aria-label="תצוגת מצלמת סריקת המדף">
+
+          <!-- Live Webcam Video Layer (active when webcam works & mode=webcam) -->
+          <div class="webcam-layer" id="webcam-layer">
+            <video id="webcam-video" autoplay playsinline muted></video>
+            <div class="webcam-hud-badge" id="webcam-hud-badge">
+              <span class="rec-dot"></span>
+              <span>מצלמה פעילה · זיהוי AR בזמן אמת</span>
+            </div>
+            <!-- Live AR Overlay on top of webcam so user can still tap detected category zones -->
+            <div class="webcam-ar-overlay" id="webcam-ar-overlay">
+              <div class="webcam-reticle" aria-hidden="true">
+                <span class="corner tl"></span><span class="corner tr"></span>
+                <span class="corner bl"></span><span class="corner br"></span>
+              </div>
+              <div class="webcam-detected-strip" id="webcam-detected-strip">
+                <span class="detected-label">מוצרים מזוהים מול המצלמה — הקישו לפרטים:</span>
+                <div class="webcam-quick-cards" id="webcam-quick-cards"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Figma Shelf Panorama Fallback / Demo Layer (exact Figma shelf + 11 dynamic row-level category frames!) -->
+          <div class="shelf-layer" id="shelf-layer">
+            <div class="shelf-pan-viewport" id="shelf-pan-viewport">
+              <div class="shelf-canvas" id="shelf-canvas">
+                <img
+                  src="assets/shelf-panorama.png"
+                  alt="מדף סופרמרקט — מעבר 4 דגנים וחטיפים"
+                  class="shelf-photo"
+                  id="shelf-photo"
+                  draggable="false"
+                />
+                <!-- 11 Dynamic Row-Level Category Frames + Flashing Green Shopping List Badges -->
+                <div class="ar-frames-layer" id="ar-frames-layer"></div>
+              </div>
+            </div>
+
+            <!-- 360° Pan HUD Arrows -->
+            <button type="button" class="pan-arrow pan-right" id="btn-pan-right" aria-label="הזז מצלמה ימינה">›</button>
+            <button type="button" class="pan-arrow pan-left" id="btn-pan-left" aria-label="הזז מצלמה שמאלה">‹</button>
+          </div>
+
+          <!-- Top Floating Camera Hint Pill -->
+          <div class="camera-top-pill" id="camera-top-pill">
+            <span id="camera-hint-text">הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה</span>
+          </div>
+
+          <!-- Fallback notice toast (shown softly if webcam unavailable) -->
+          <div class="camera-fallback-banner hidden" id="camera-fallback-banner" role="status">
+            <span id="camera-fallback-msg">לא זוהתה מצלמה זמינה — עברנו אוטומטית למדף ההדגמה (מעבר 4).</span>
+            <button type="button" class="retry-cam-btn" id="btn-retry-webcam">נסה שוב מצלמה</button>
+          </div>
+
+          <!-- Bottom Legend Pill (matches Figma exact style: בטוח · לא ידוע · אסור · ברשימה) -->
+          <div class="camera-legend-pill" aria-label="מקרא סימונים">
+            <div class="legend-item">
+              <span class="legend-dot green"></span>
+              <span>בטוח</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-dot yellow"></span>
+              <span>לא ידוע</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-dot red"></span>
+              <span>אסור</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-list-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                  <rect x="9" y="3" width="6" height="4" rx="1" />
+                  <path d="M9 12h6M9 16h4" />
+                </svg>
+              </span>
+              <span>ברשימה</span>
+            </div>
+          </div>
+
+        </section>
+      </main>
+      <div class="bottom-accent-bar"></div>
+    </section>
+
+    <!-- ============================================================
+         POP-UP 1: PROFILE DETAILS POP-UP (triggered from top-bar silhouette)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="profile-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <div class="profile-popover-card">
+        <div class="popover-header">
+          <div>
+            <h3 id="profile-modal-title">פרטי הפרופיל והמגבלות</h3>
+            <p class="popover-sub" id="profile-modal-sub">המוצרים על המדף מסוננים בזמן אמת לפי הגדרות אלו</p>
+          </div>
+          <button type="button" class="icon-close-btn" id="btn-close-profile" aria-label="סגור חלון פרופיל">✕</button>
+        </div>
+
+        <div class="profile-members-list" id="profile-members-list"></div>
+
+        <div class="profile-section-title">פריטים ורכיבים מוגבלים (לחיצה לשינוי חי):</div>
+        <div class="profile-restrictions-grid" id="profile-restrictions-grid"></div>
+
+        <form class="profile-custom-form" id="profile-custom-form">
+          <input type="text" id="profile-custom-input" class="text-input compact" placeholder="הוסף רכיב מוגבל (למשל: דבש, שומשום)..." />
+          <button type="submit" class="btn-soft-add">+ הוסף</button>
+        </form>
+        <div class="custom-tags-list" id="profile-custom-tags"></div>
+
+        <div class="popover-footer">
+          <button type="button" class="btn-outline-teal small" id="btn-profile-switch-user">החלף משתמש / מסך כניסה</button>
+          <button type="button" class="btn-primary small" id="btn-profile-done">סיום וחזרה לסריקה</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         POP-UP 2: PRODUCT DETAILS POP-UP (Green / Yellow / Red — matches Figma Screen 4)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="product-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pm-title">
+      <div class="figma-popup-card" id="product-popup-card">
+        <!-- Consistent Top Header with Top-Left "חזרה לסריקת המדף" Button -->
+        <div class="popup-header-bar">
+          <div class="popup-header-right">
+            <span class="popup-brand">סל-בטוח</span>
+            <span class="popup-aisle-pill" id="pm-aisle-pill">מעבר 4 · שירה ויונתן</span>
+          </div>
+          <button type="button" class="btn-popup-return" id="btn-close-product">חזרה לסריקת המדף</button>
+        </div>
+
+        <!-- Body: Right info card + Left product image card (matching Figma Screen 4 RTL!) -->
+        <div class="popup-content-grid">
+          <div class="popup-info-card">
+            <div class="popup-title-group">
+              <h2 class="popup-product-name" id="pm-title">CRISP OATS</h2>
+              <p class="popup-product-sub" id="pm-subtitle">דגני שיבולת שועל</p>
+            </div>
+
+            <!-- Dynamic Green / Yellow / Red Status Banner -->
+            <div class="popup-status-banner" id="pm-status-banner">
+              <div class="banner-headline" id="pm-status-headline">מותר לשירה ויונתן</div>
+              <div class="banner-detail" id="pm-status-detail">לפי הסריקה הנוכחית</div>
+            </div>
+
+            <!-- Nutrition block (shown on Green & Red; hidden on Yellow where guidance shows instead) -->
+            <div class="popup-nutrition-block" id="pm-nutrition-block">
+              <div class="nutrition-label" id="pm-nutrition-label">ערכים למנה (30 גרם):</div>
+              <div class="nutrition-values" id="pm-nutrition-values">115 קל׳ · 4 גרם חלבון · 3 גרם סוכר · עשיר בסיבים</div>
+            </div>
+
+            <!-- Yellow-only Guidance block -->
+            <div class="popup-guidance-block hidden" id="pm-guidance-block">
+              <div class="guidance-title">מה כדאי לבדוק?</div>
+              <div class="guidance-text" id="pm-guidance-text">בדקו את הרכיבים ואת אזהרות האלרגנים על האריזה לפני שמכניסים לסל.</div>
+            </div>
+
+            <!-- Price + List Toggle Row -->
+            <div class="popup-price-row">
+              <span class="popup-price" id="pm-price">₪14.90</span>
+              <button type="button" class="btn-list-toggle" id="btn-pm-toggle-list">+ הוסף לרשימה</button>
+            </div>
+
+            <!-- Action CTA: Yellow ("קרב לסורק לבדיקת הרכיבים") or Red ("הצג חלופות בטוחות על המדף") -->
+            <button type="button" class="btn-primary popup-cta hidden" id="btn-pm-action"></button>
+          </div>
+
+          <div class="popup-image-card">
+            <div class="popup-crop-frame" id="pm-crop-frame">
+              <canvas id="pm-crop-canvas" width="220" height="240" aria-label="תמונת המוצר מהמדף"></canvas>
+            </div>
+            <div class="popup-image-caption" id="pm-image-caption">האריזה הירוקה</div>
+            <div class="popup-image-sub" id="pm-image-sub">מבט מהמדף · מעבר 4</div>
+          </div>
+        </div>
+
+        <div class="popup-bottom-bar"></div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         POP-UP 3: SAFE ALTERNATIVES POP-UP (same size as Screen 4 — matches Figma Screen 5)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="alternatives-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alt-title">
+      <div class="figma-popup-card alternatives-card">
+        <div class="popup-header-bar">
+          <div class="popup-header-right">
+            <span class="popup-brand">סל-בטוח</span>
+            <span class="popup-aisle-pill" id="alt-aisle-pill">מעבר 4 · שירה ויונתן</span>
+          </div>
+          <div class="alt-header-actions">
+            <span class="alt-count-pill" id="alt-count-pill">חלופה אחת</span>
+            <button type="button" class="btn-popup-return" id="btn-alt-back">חזרה למוצר</button>
+            <button type="button" class="btn-popup-return subtle" id="btn-alt-close">חזרה לסריקת המדף</button>
+          </div>
+        </div>
+
+        <div class="alt-hero">
+          <h2 id="alt-title">חלופה ל־GRANOLA</h2>
+          <p id="alt-subtitle">המוצר המקורי מסומן כאסור לפרופיל שלך — הנה מוצרים דומים ומותרים על המדף:</p>
+        </div>
+
+        <div class="alt-cards-grid" id="alt-cards-grid">
+          <!-- Populated dynamically with Figma Screen 5 style cards -->
+        </div>
+
+        <div class="popup-bottom-bar"></div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         POP-UP 4: CLOSE-UP INGREDIENT LABEL SCANNER (triggered from Yellow pop-up)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="scanner-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scanner-title">
+      <div class="figma-popup-card scanner-card">
+        <div class="popup-header-bar">
+          <div class="popup-header-right">
+            <span class="popup-brand">סורק רכיבים · סל-בטוח</span>
+            <span class="popup-aisle-pill" id="scanner-product-pill">CORN FLAKES</span>
+          </div>
+          <button type="button" class="btn-popup-return" id="btn-close-scanner">חזרה לסריקת המדף</button>
+        </div>
+
+        <div class="scanner-body">
+          <div class="scanner-viewport">
+            <video id="scanner-video" autoplay playsinline muted class="hidden"></video>
+            <div class="scanner-label-mockup" id="scanner-label-mockup">
+              <div class="label-pack-header">תווית רכיבים ואלרגנים — גב האריזה</div>
+              <div class="label-pack-text" id="scanner-label-text"></div>
+            </div>
+            <div class="scanner-laser" id="scanner-laser"></div>
+            <div class="scanner-corners" aria-hidden="true">
+              <span class="sc tl"></span><span class="sc tr"></span>
+              <span class="sc bl"></span><span class="sc br"></span>
+            </div>
+          </div>
+
+          <div class="scanner-status-panel">
+            <h3 id="scanner-title">קרבו את רשימת הרכיבים לסורק העגלה</h3>
+            <p id="scanner-progress-text">מנתח טקסט רכיבים ואזהרות אלרגנים...</p>
+            <div class="scanner-progress-track">
+              <div class="scanner-progress-fill" id="scanner-progress-fill"></div>
+            </div>
+            <div class="scanner-result-box hidden" id="scanner-result-box">
+              <div class="scanner-result-badge" id="scanner-result-badge"></div>
+              <p class="scanner-result-detail" id="scanner-result-detail"></p>
+              <div class="scanner-result-actions">
+                <button type="button" class="btn-primary small" id="btn-scanner-apply">עדכן מוצר על המדף וצפה בפרטים</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="popup-bottom-bar"></div>
+      </div>
+    </div>
+
+    <!-- Subtle Help / QR Toast Dialog -->
+    <div class="toast-snackbar hidden" id="toast-snackbar" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
