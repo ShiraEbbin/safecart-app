@@ -1462,8 +1462,8 @@ button, input {
 .shelf-canvas {
   position: relative;
   height: 100%;
-  aspect-ratio: 1216 / 680;
-  margin: 0 auto;
+  aspect-ratio: 3456 / 680;
+  margin: 0;
   flex-shrink: 0;
   user-select: none;
 }
@@ -1602,6 +1602,75 @@ button, input {
 
 .pan-left { left: 14px; }
 .pan-right { right: 14px; }
+
+/* Panoramic Aisle Section Navigator & Minimap (bottom-left of shelf) */
+.aisle-pano-nav {
+  position: absolute;
+  bottom: 14px;
+  left: 16px;
+  padding: 6px 10px 7px;
+  border-radius: 16px;
+  background: rgba(20, 18, 16, 0.8);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 10;
+  direction: rtl;
+}
+
+.pano-section-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pano-sec-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.84);
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.pano-sec-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+}
+
+.pano-sec-btn.active {
+  background: var(--teal-primary);
+  color: #FFFFFF;
+}
+
+.pano-track {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.2);
+  position: relative;
+  overflow: hidden;
+  direction: ltr;
+  cursor: pointer;
+}
+
+.pano-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 34%;
+  border-radius: var(--radius-pill);
+  background: #4ADE80;
+  transition: left 0.08s linear;
+}
 
 /* Floating Camera Top Pill */
 .camera-top-pill {

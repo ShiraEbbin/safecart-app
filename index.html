@@ -320,30 +320,42 @@
             </div>
           </div>
 
-          <!-- Figma Shelf Panorama Fallback / Demo Layer (exact Figma shelf + 11 dynamic row-level category frames!) -->
+          <!-- Figma Shelf Panorama Fallback / Demo Layer (3-bay 3456×680 long panoramic aisle + 32 dynamic category frames!) -->
           <div class="shelf-layer" id="shelf-layer">
             <div class="shelf-pan-viewport" id="shelf-pan-viewport">
               <div class="shelf-canvas" id="shelf-canvas">
                 <img
-                  src="assets/shelf-panorama.png"
-                  alt="מדף סופרמרקט — מעבר 4 דגנים וחטיפים"
+                  src="assets/shelf-long-panorama.jpg"
+                  alt="מעבר סופרמרקט פנורמי ארוך — דגנים, פסטה ורטבים, משקאות וחטיפים"
                   class="shelf-photo"
                   id="shelf-photo"
                   draggable="false"
                 />
-                <!-- 11 Dynamic Row-Level Category Frames + Flashing Green Shopping List Badges -->
+                <!-- 32 Dynamic Row-Level Category Frames + Flashing Green Shopping List Badges -->
                 <div class="ar-frames-layer" id="ar-frames-layer"></div>
               </div>
             </div>
 
             <!-- 360° Pan HUD Arrows -->
-            <button type="button" class="pan-arrow pan-right" id="btn-pan-right" aria-label="הזז מצלמה ימינה">›</button>
-            <button type="button" class="pan-arrow pan-left" id="btn-pan-left" aria-label="הזז מצלמה שמאלה">‹</button>
+            <button type="button" class="pan-arrow pan-right" id="btn-pan-right" aria-label="הליכה ימינה במעבר">›</button>
+            <button type="button" class="pan-arrow pan-left" id="btn-pan-left" aria-label="הליכה שמאלה במעבר">‹</button>
+
+            <!-- Panoramic Aisle Minimap / Section Navigator (bottom-left) -->
+            <div class="aisle-pano-nav" id="aisle-pano-nav" aria-label="ניווט במעבר הפנורמי">
+              <div class="pano-section-pills" id="pano-section-pills">
+                <button type="button" class="pano-sec-btn active" data-bay="bay1">1. דגנים</button>
+                <button type="button" class="pano-sec-btn" data-bay="bay2">2. פסטה ורטבים</button>
+                <button type="button" class="pano-sec-btn" data-bay="bay3">3. משקאות וחטיפים</button>
+              </div>
+              <div class="pano-track" id="pano-track" title="מיקום העגלה לאורך המעבר">
+                <div class="pano-thumb" id="pano-thumb"></div>
+              </div>
+            </div>
           </div>
 
           <!-- Top Floating Camera Hint Pill -->
           <div class="camera-top-pill" id="camera-top-pill">
-            <span id="camera-hint-text">הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה</span>
+            <span id="camera-hint-text">גררו או גללו להליכה לאורך המעבר הפנורמי · הקישו על כל מוצר לפרטים</span>
           </div>
 
           <!-- Fallback notice toast (shown softly if webcam unavailable) -->

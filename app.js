@@ -18,6 +18,8 @@ const appState = {
   activeRedSourceProductId: null,
   scannerTimer: null,
   a11yLarge: false,
+  currentBayId: 'bay1',
+  visitedBays: new Set(['bay1']),
 };
 
 // ============================================================================
@@ -181,6 +183,11 @@ function enterScanningScreen() {
   appState.scannedOverrides = {};
   appState.shoppingListCollapsed = false;
   appState.chatMessages = [];
+  appState.currentBayId = 'bay1';
+  appState.visitedBays = new Set(['bay1']);
+
+  const panVp = document.getElementById('shelf-pan-viewport');
+  if (panVp) panVp.scrollLeft = 0;
 
   document.getElementById('screen-entry').classList.remove('active');
   document.getElementById('screen-scan').classList.add('active');
@@ -263,7 +270,8 @@ function initScanScreenControls() {
 function updateTopBarProfile() {
   const p = appState.activeProfile;
   if (!p) return;
-  document.getElementById('scan-profile-label').textContent = `מעבר 4 · ${p.displayName}`;
+  const bay = AISLE_SECTIONS.find((s) => s.id === appState.currentBayId) || AISLE_SECTIONS[0];
+  document.getElementById('scan-profile-label').textContent = `${bay.aisleTitle} · ${p.displayName}`;
   const totalRestrictions = (p.restrictions?.length || 0) + (p.customRestrictions?.length || 0);
   const badge = document.getElementById('profile-count-badge');
   badge.textContent = String(totalRestrictions);
@@ -301,7 +309,8 @@ async function activateCameraMode(mode, { autoFallback = true } = {}) {
     btnWebcam.classList.remove('active');
     btnShelf.classList.add('active');
     fallbackBanner.classList.add('hidden');
-    hintText.textContent = 'הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה';
+    hintText.textContent = 'גררו או גללו להליכה לאורך המעבר הפנורמי · הקישו על כל מוצר לפרטים';
+    updatePanoramicHUD();
     return;
   }
 
@@ -354,7 +363,8 @@ function fallbackToFigmaShelf(message) {
 
   document.getElementById('camera-fallback-msg').textContent = message;
   fallbackBanner.classList.remove('hidden');
-  document.getElementById('camera-hint-text').textContent = 'הקישו על כל מסגרת מוצר לפרטים · זיהוי קטגוריות בשורה';
+  document.getElementById('camera-hint-text').textContent = 'גררו או גללו להליכה לאורך המעבר הפנורמי · הקישו על כל מוצר לפרטים';
+  updatePanoramicHUD();
 }
 
 function stopWebcam() {
@@ -464,10 +474,12 @@ function initShelfPanning() {
   let isDown = false;
   let startX = 0;
   let scrollLeft = 0;
+  let movedDistance = 0;
 
   viewport.addEventListener('mousedown', (e) => {
     if (e.target.closest('.ar-frame')) return;
     isDown = true;
+    movedDistance = 0;
     startX = e.pageX - viewport.offsetLeft;
     scrollLeft = viewport.scrollLeft;
   });
@@ -476,15 +488,100 @@ function initShelfPanning() {
     if (!isDown) return;
     e.preventDefault();
     const x = e.pageX - viewport.offsetLeft;
-    viewport.scrollLeft = scrollLeft - (x - startX) * 1.2;
+    const dx = x - startX;
+    movedDistance = Math.abs(dx);
+    viewport.scrollLeft = scrollLeft - dx * 1.25;
   });
 
+  // Translate vertical wheel scroll into smooth horizontal aisle walking
+  viewport.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      viewport.scrollLeft += e.deltaY * 1.15;
+    }
+  }, { passive: false });
+
+  // Pan arrows glide smoothly along the long panoramic aisle
   document.getElementById('btn-pan-left').addEventListener('click', () => {
-    viewport.scrollBy({ left: -240, behavior: 'smooth' });
+    viewport.scrollBy({ left: -420, behavior: 'smooth' });
   });
   document.getElementById('btn-pan-right').addEventListener('click', () => {
-    viewport.scrollBy({ left: 240, behavior: 'smooth' });
+    viewport.scrollBy({ left: 420, behavior: 'smooth' });
   });
+
+  // Aisle Section Pills jump directly to Bay 1, Bay 2, or Bay 3
+  document.querySelectorAll('.pano-sec-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const bay = AISLE_SECTIONS.find((s) => s.id === btn.dataset.bay);
+      if (!bay) return;
+      const canvas = document.getElementById('shelf-canvas');
+      const targetX = (bay.xStart / SHELF_VIEWPORT_REF.width) * canvas.scrollWidth;
+      viewport.scrollTo({ left: targetX, behavior: 'smooth' });
+    });
+  });
+
+  // Clicking on the minimap track scrubs directly to that aisle position
+  document.getElementById('pano-track').addEventListener('click', (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+    viewport.scrollTo({ left: ratio * maxScroll, behavior: 'smooth' });
+  });
+
+  viewport.addEventListener('scroll', updatePanoramicHUD, { passive: true });
+  window.addEventListener('resize', updatePanoramicHUD);
+}
+
+function updatePanoramicHUD() {
+  const viewport = document.getElementById('shelf-pan-viewport');
+  const thumb = document.getElementById('pano-thumb');
+  if (!viewport || !thumb) return;
+
+  const totalW = viewport.scrollWidth || 1;
+  const viewW = viewport.clientWidth || 1;
+  const maxScroll = Math.max(1, totalW - viewW);
+  const progress = Math.max(0, Math.min(1, viewport.scrollLeft / maxScroll));
+
+  const thumbWidthPct = Math.max(18, Math.min(100, (viewW / totalW) * 100));
+  thumb.style.width = `${thumbWidthPct}%`;
+  thumb.style.left = `${progress * (100 - thumbWidthPct)}%`;
+
+  // Determine which aisle bay is centered in the camera viewport
+  const centerRatio = (viewport.scrollLeft + viewW * 0.45) / totalW;
+  const centerX = centerRatio * SHELF_VIEWPORT_REF.width;
+  const activeBay = AISLE_SECTIONS.find((s) => centerX >= s.xStart && centerX < s.xEnd) || AISLE_SECTIONS[0];
+
+  if (activeBay.id !== appState.currentBayId) {
+    appState.currentBayId = activeBay.id;
+    document.querySelectorAll('.pano-sec-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.bay === activeBay.id);
+    });
+    updateTopBarProfile();
+    onEnterNewAisleBay(activeBay.id);
+  }
+}
+
+function onEnterNewAisleBay(bayId) {
+  if (!appState.activeProfile || appState.visitedBays.has(bayId)) return;
+  appState.visitedBays.add(bayId);
+
+  // Camera proactively spots a safe product in the newly entered aisle bay!
+  const bayFrames = SHELF_FRAMES.filter((f) => f.bay === bayId);
+  const safeInBay = bayFrames
+    .map((f) => PRODUCTS_CATALOG[f.productId])
+    .find((prod) => prod && evaluateProductStatus(prod.id, appState.activeProfile, appState.scannedOverrides).status === 'green');
+
+  if (safeInBay) {
+    const bayMeta = AISLE_SECTIONS.find((s) => s.id === bayId);
+    appState.aiRecommendations.unshift({
+      id: `rec_bay_${bayId}_${Date.now()}`,
+      tag: `נכנסת לאזור ${bayMeta?.label || ''}`,
+      productId: safeInBay.id,
+      suggestionName: safeInBay.name,
+      text: `המצלמה זיהתה באזור זה את <strong>${safeInBay.name}</strong> (${safeInBay.hebrewName}) — מותר לפרופיל שלך!`,
+    });
+    renderAIRecommendations();
+  }
 }
 
 // ============================================================================
