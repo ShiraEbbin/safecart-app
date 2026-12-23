@@ -20,6 +20,8 @@ const appState = {
   a11yLarge: false,
   currentBayId: 'bay1',
   visitedBays: new Set(['bay1']),
+  voiceRecognition: null,
+  isListening: false,
 };
 
 // ============================================================================
@@ -208,6 +210,7 @@ function enterScanningScreen() {
 }
 
 function returnToEntryScreen() {
+  stopVoiceInput();
   stopWebcam();
   closeAllModals();
   appState.currentScreen = 'entry';
@@ -256,15 +259,125 @@ function initScanScreenControls() {
     input.value = '';
   });
 
-  // AI Question Chat Form
+  // AI Question Chat Form + Microphone Voice Input
   document.getElementById('ai-chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
+    stopVoiceInput();
     const input = document.getElementById('ai-chat-input');
     const q = input.value.trim();
     if (!q) return;
     handleUserAIQuestion(q);
     input.value = '';
   });
+
+  document.getElementById('btn-ai-mic').addEventListener('click', toggleVoiceInput);
+  document.getElementById('btn-voice-stop').addEventListener('click', stopVoiceInput);
+}
+
+// ============================================================================
+// VOICE INPUT (WEB SPEECH API — HEBREW RTL + HANDS-FREE AI QUESTIONS)
+// ============================================================================
+
+function toggleVoiceInput() {
+  if (appState.isListening) {
+    stopVoiceInput();
+    return;
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    showToast('זיהוי דיבור אינו נתמך בדפדפן זה — נסו ב-Chrome או Safari, או הקלידו שאלה.');
+    return;
+  }
+
+  try {
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'he-IL';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+
+    const input = document.getElementById('ai-chat-input');
+    const statusText = document.getElementById('ai-voice-status-text');
+    let finalTranscript = '';
+
+    recognition.onstart = () => {
+      appState.isListening = true;
+      appState.voiceRecognition = recognition;
+      updateVoiceUI(true);
+      statusText.textContent = 'מאזין לשאלה שלך... דברו בעברית';
+    };
+
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += transcript;
+        } else {
+          interim += transcript;
+        }
+      }
+      const combined = (finalTranscript || interim).trim();
+      if (combined) {
+        input.value = combined;
+        statusText.textContent = `"${combined}"`;
+      }
+    };
+
+    recognition.onerror = (event) => {
+      const msgMap = {
+        'not-allowed': 'לא ניתנה הרשאה למיקרופון — אפשרו גישה למיקרופון בדפדפן.',
+        'audio-capture': 'לא נמצא מיקרופון מחובר למכשיר.',
+        'no-speech': 'לא זוהה דיבור — נסו ללחוץ שוב ולדבר קרוב למיקרופון.',
+        'network': 'שגיאת רשת בזיהוי הדיבור — נסו שוב.',
+      };
+      if (event.error !== 'aborted') {
+        showToast(msgMap[event.error] || 'לא הצלחנו לקלוט דיבור — נסו שוב.');
+      }
+      stopVoiceInput();
+    };
+
+    recognition.onend = () => {
+      const spoken = (finalTranscript || input.value).trim();
+      const wasListening = appState.isListening;
+      appState.isListening = false;
+      appState.voiceRecognition = null;
+      updateVoiceUI(false);
+
+      if (wasListening && spoken) {
+        handleUserAIQuestion(spoken);
+        input.value = '';
+      }
+    };
+
+    recognition.start();
+  } catch (err) {
+    showToast('לא ניתן היה להפעיל את המיקרופון — בדקו הרשאות בדפדפן.');
+    stopVoiceInput();
+  }
+}
+
+function stopVoiceInput() {
+  const rec = appState.voiceRecognition;
+  appState.isListening = false;
+  appState.voiceRecognition = null;
+  updateVoiceUI(false);
+  if (rec) {
+    try { rec.abort(); } catch (_) {}
+  }
+}
+
+function updateVoiceUI(listening) {
+  const micBtn = document.getElementById('btn-ai-mic');
+  const statusBar = document.getElementById('ai-voice-status');
+  const input = document.getElementById('ai-chat-input');
+  if (!micBtn || !statusBar || !input) return;
+
+  micBtn.classList.toggle('listening', listening);
+  micBtn.setAttribute('aria-pressed', String(listening));
+  statusBar.classList.toggle('hidden', !listening);
+  input.placeholder = listening ? 'מאזין... דברו כעת' : 'שאלו או דברו על מוצר...';
 }
 
 function updateTopBarProfile() {

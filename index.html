@@ -278,13 +278,28 @@
               </div>
             </div>
 
-            <!-- Question Input Bar -->
+            <!-- Live Voice Listening Indicator -->
+            <div class="ai-voice-status hidden" id="ai-voice-status" role="status" aria-live="polite">
+              <span class="voice-dot"></span>
+              <span id="ai-voice-status-text">מאזין לשאלה שלך... דברו בעברית</span>
+              <button type="button" class="voice-stop-btn" id="btn-voice-stop">עצור</button>
+            </div>
+
+            <!-- Question Input Bar (with Microphone + Send) -->
             <form class="ai-input-bar" id="ai-chat-form">
+              <button type="button" class="ai-mic-btn" id="btn-ai-mic" aria-label="שאל באמצעות מיקרופון" aria-pressed="false" title="דיבור למיקרופון">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+              </button>
               <input
                 type="text"
                 id="ai-chat-input"
                 class="ai-text-input"
-                placeholder="שאלו על מוצר במדף..."
+                placeholder="שאלו או דברו על מוצר..."
                 autocomplete="off"
               />
               <button type="submit" class="ai-send-btn" aria-label="שלח שאלה">
