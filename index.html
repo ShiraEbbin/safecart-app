@@ -317,10 +317,11 @@
 
           <!-- Live Webcam Video Layer (active when webcam works & mode=webcam) -->
           <div class="webcam-layer" id="webcam-layer">
-            <video id="webcam-video" autoplay playsinline muted></video>
+            <video id="webcam-video" autoplay playsinline webkit-playsinline muted></video>
             <div class="webcam-hud-badge" id="webcam-hud-badge">
               <span class="rec-dot"></span>
               <span>מצלמה פעילה · זיהוי AR בזמן אמת</span>
+              <button type="button" class="flip-cam-btn" id="btn-flip-camera" title="החלף מצלמה קדמית/אחורית">🔄 החלף מצלמה</button>
             </div>
             <!-- Live AR Overlay on top of webcam so user can still tap detected category zones -->
             <div class="webcam-ar-overlay" id="webcam-ar-overlay">

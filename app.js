@@ -9,6 +9,7 @@ const appState = {
   shoppingList: [],
   shoppingListCollapsed: false,
   cameraMode: 'webcam', // 'webcam' | 'shelf' (tries real webcam first, falls back to Figma shelf)
+  cameraFacingMode: 'environment', // 'environment' (rear) | 'user' (front)
   webcamStream: null,
   webcamAvailable: false,
   scannedOverrides: {}, // { [productId]: true } once verified via Ingredient Label Scanner
@@ -74,11 +75,11 @@ function initEntryScreen() {
     startSessionWithAccount(account);
   });
 
-  // QR login shortcut
+  // QR login shortcut (keep direct user gesture for tablet/iOS Safari camera permission!)
   document.getElementById('btn-qr-login').addEventListener('click', () => {
     const account = DEMO_ACCOUNTS.find((a) => a.id === appState.selectedAccountId) || DEMO_ACCOUNTS[0];
-    showToast(`קוד QR נסרק — מחבר את הפרופיל של ${account.displayName}...`);
-    setTimeout(() => startSessionWithAccount(account), 450);
+    startSessionWithAccount(account);
+    showToast(`קוד QR נסרק — חובר הפרופיל של ${account.displayName}`);
   });
 
   // Guest quick shop → goes automatically to Screen 2
@@ -240,6 +241,10 @@ function initScanScreenControls() {
     activateCameraMode('shelf', { autoFallback: false });
   });
   document.getElementById('btn-retry-webcam').addEventListener('click', () => {
+    activateCameraMode('webcam', { autoFallback: true });
+  });
+  document.getElementById('btn-flip-camera').addEventListener('click', () => {
+    appState.cameraFacingMode = appState.cameraFacingMode === 'environment' ? 'user' : 'environment';
     activateCameraMode('webcam', { autoFallback: true });
   });
 
@@ -427,37 +432,90 @@ async function activateCameraMode(mode, { autoFallback = true } = {}) {
     return;
   }
 
-  // Attempt real webcam first
+  // Attempt real webcam first (tablet-safe: secure context check + release old track + progressive fallback + explicit play())
+  if (!window.isSecureContext) {
+    if (autoFallback) {
+      fallbackToFigmaShelf('מצלמה דורשת חיבור מאובטח (HTTPS). פתחו דרך קישור ה-GitHub Pages (https://).');
+    }
+    return;
+  }
+
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (autoFallback) {
-      fallbackToFigmaShelf('הדפדפן אינו תומך בגישה למצלמה — מוצג מדף ההדגמה מפיגמה.');
+      fallbackToFigmaShelf('הדפדפן אינו תומך במצלמה (אם פתחתם מתוך WhatsApp/קישור מוטמע — פתחו ישירות ב-Safari או Chrome).');
+    }
+    return;
+  }
+
+  // Release any previous camera lock before requesting a new stream (critical on iPad/Android tablets)
+  stopWebcam();
+
+  const desiredFacing = appState.cameraFacingMode || 'environment';
+  const constraintAttempts = [
+    { video: { facingMode: { ideal: desiredFacing } }, audio: false },
+    { video: { facingMode: desiredFacing }, audio: false },
+    { video: true, audio: false },
+  ];
+
+  let stream = null;
+  let lastError = null;
+  for (const constraints of constraintAttempts) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      break;
+    } catch (err) {
+      lastError = err;
+      // If user explicitly denied permission, don't loop retries
+      if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+        break;
+      }
+    }
+  }
+
+  if (!stream) {
+    appState.webcamAvailable = false;
+    if (autoFallback) {
+      const errName = lastError?.name || '';
+      let msg = 'לא ניתנה הרשאה או לא נמצאה מצלמה — עברנו אוטומטית למדף ההדגמה.';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        msg = 'הגישה למצלמה חסומה בטאבלט — אפשרו מצלמה בהגדרות האתר ב-Safari/Chrome ולחצו "נסה שוב".';
+      } else if (errName === 'NotReadableError' || errName === 'AbortError') {
+        msg = 'המצלמה תפוסה על-ידי אפליקציה אחרת בטאבלט — סגרו אותה ולחצו "נסה שוב".';
+      } else if (errName === 'NotFoundError') {
+        msg = 'לא זוהתה מצלמה זמינה במכשיר — מוצג מדף ההדגמה.';
+      }
+      fallbackToFigmaShelf(msg);
     }
     return;
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: false,
-    });
     appState.webcamStream = stream;
     appState.webcamAvailable = true;
     appState.cameraMode = 'webcam';
 
-    const videoEl = document.getElementById('webcam-video');
-    videoEl.srcObject = stream;
-
+    // Unhide webcam container BEFORE attaching stream & calling play() (required on iPadOS Safari!)
     stage.classList.remove('mode-shelf');
     stage.classList.add('mode-webcam');
     btnWebcam.classList.add('active');
     btnShelf.classList.remove('active');
     fallbackBanner.classList.add('hidden');
+
+    const videoEl = document.getElementById('webcam-video');
+    videoEl.muted = true;
+    videoEl.playsInline = true;
+    videoEl.setAttribute('playsinline', '');
+    videoEl.setAttribute('webkit-playsinline', '');
+    videoEl.srcObject = stream;
+    await videoEl.play();
+
     hintText.textContent = 'מצלמה חיה פעילה · בחרו מוצר מזוהה או עברו למדף ההדגמה';
     renderWebcamDetectedStrip();
   } catch (err) {
+    stopWebcam();
     appState.webcamAvailable = false;
     if (autoFallback) {
-      fallbackToFigmaShelf('לא ניתנה הרשאה או לא נמצאה מצלמה — עברנו אוטומטית למדף ההדגמה.');
+      fallbackToFigmaShelf('הדפדפן חסם הפעלה אוטומטית של הווידאו — לחצו "מצלמה חיה" שוב להפעלה.');
     }
   }
 }
