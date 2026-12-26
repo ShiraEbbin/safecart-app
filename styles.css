@@ -1088,6 +1088,38 @@ button, input {
   color: var(--ink-secondary);
 }
 
+.ai-panel-sub.live {
+  color: var(--teal-primary);
+  font-weight: 700;
+}
+
+.ai-settings-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ai-settings-btn:hover {
+  border-color: var(--teal-border);
+  color: var(--teal-primary);
+  background: var(--bg-mint);
+}
+
+.ai-field-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
 .ai-scroll-area {
   flex: 1;
   min-height: 0;
@@ -1242,6 +1274,41 @@ button, input {
   color: var(--ink-primary);
   align-self: stretch;
   border-bottom-right-radius: 4px;
+  white-space: pre-line;
+}
+
+.chat-msg.ai strong {
+  color: #164E43;
+  font-weight: 800;
+}
+
+.chat-msg.typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.typing-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.typing-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--teal-primary);
+  animation: typingBounce 1.1s infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(2) { animation-delay: 0.16s; }
+.typing-dots span:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes typingBounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+  40% { transform: translateY(-4px); opacity: 1; }
 }
 
 .ai-voice-status {

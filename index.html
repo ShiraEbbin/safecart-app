@@ -252,9 +252,10 @@
                 <span class="ai-sparkle-badge" aria-hidden="true">✦</span>
                 <div>
                   <h2 class="ai-panel-title">הצעות AI ועוזר קניות</h2>
-                  <span class="ai-panel-sub">סל-בטוח · מותאם לפרופיל</span>
+                  <span class="ai-panel-sub" id="ai-engine-status">Gemini AI · מותאם לפרופיל</span>
                 </div>
               </div>
+              <button type="button" class="ai-settings-btn" id="btn-ai-settings" title="הגדרות חיבור Gemini AI" aria-label="הגדרות AI">⚙</button>
             </div>
 
             <!-- Scrollable AI Recommendations + Chat Feed -->
@@ -579,6 +580,32 @@
         </div>
 
         <div class="popup-bottom-bar"></div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         POP-UP 5: AI CONNECTION SETTINGS (Optional Proxy URL / Local Key Override)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="ai-settings-backdrop" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title">
+      <div class="profile-popover-card" style="max-width:460px;">
+        <div class="popover-header">
+          <div>
+            <h3 id="ai-settings-title">הגדרות עוזר Gemini AI</h3>
+            <p class="popover-sub">הצ׳אט מתחבר אוטומטית לשרת ה-AI של סל-בטוח. ניתן גם להזין כתובת שרת או מפתח אישי לבדיקה מקומית.</p>
+          </div>
+          <button type="button" class="icon-close-btn" id="btn-close-ai-settings" aria-label="סגור הגדרות AI">✕</button>
+        </div>
+
+        <label class="ai-field-label" for="input-ai-proxy-url">כתובת שרת Proxy (Vercel / Cloudflare):</label>
+        <input type="url" id="input-ai-proxy-url" class="text-input compact" dir="ltr" placeholder="https://safecart-app.vercel.app/api/chat" />
+
+        <label class="ai-field-label" for="input-ai-direct-key">או מפתח Gemini API אישי (נשמר רק בדפדפן זה):</label>
+        <input type="password" id="input-ai-direct-key" class="text-input compact" dir="ltr" placeholder="AIzaSy... (אופציונלי)" />
+
+        <div class="popover-footer">
+          <button type="button" class="btn-outline-teal small" id="btn-ai-settings-reset">איפוס לברירת מחדל</button>
+          <button type="button" class="btn-primary small" id="btn-ai-settings-save">שמור והפעל</button>
+        </div>
       </div>
     </div>
 

@@ -1,5 +1,8 @@
 // סל-בטוח (SafeCart AI) — Interactive Application Controller
 
+// Live Gemini 2.5 Flash Proxy Endpoint (updated automatically once Vercel proxy is deployed)
+const DEFAULT_AI_PROXY_URL = '';
+
 const appState = {
   currentScreen: 'entry', // 'entry' | 'scan'
   selectedAccountId: 'shira_yonatan',
@@ -15,6 +18,7 @@ const appState = {
   scannedOverrides: {}, // { [productId]: true } once verified via Ingredient Label Scanner
   aiRecommendations: [],
   chatMessages: [],
+  aiBusy: false,
   activeProductId: null,
   activeRedSourceProductId: null,
   scannerTimer: null,
@@ -277,6 +281,31 @@ function initScanScreenControls() {
 
   document.getElementById('btn-ai-mic').addEventListener('click', toggleVoiceInput);
   document.getElementById('btn-voice-stop').addEventListener('click', stopVoiceInput);
+
+  // AI Settings Modal
+  document.getElementById('btn-ai-settings').addEventListener('click', openAISettingsModal);
+  document.getElementById('btn-close-ai-settings').addEventListener('click', closeAllModals);
+  document.getElementById('btn-ai-settings-save').addEventListener('click', () => {
+    const proxyUrl = document.getElementById('input-ai-proxy-url').value.trim();
+    const directKey = document.getElementById('input-ai-direct-key').value.trim();
+    if (proxyUrl) localStorage.setItem('safecart_ai_proxy_url', proxyUrl);
+    else localStorage.removeItem('safecart_ai_proxy_url');
+    if (directKey) localStorage.setItem('safecart_gemini_key', directKey);
+    else localStorage.removeItem('safecart_gemini_key');
+    updateAIEngineStatusBadge();
+    closeAllModals();
+    showToast('הגדרות עוזר ה-AI נשמרו ✓');
+  });
+  document.getElementById('btn-ai-settings-reset').addEventListener('click', () => {
+    localStorage.removeItem('safecart_ai_proxy_url');
+    localStorage.removeItem('safecart_gemini_key');
+    document.getElementById('input-ai-proxy-url').value = DEFAULT_AI_PROXY_URL;
+    document.getElementById('input-ai-direct-key').value = '';
+    updateAIEngineStatusBadge();
+    showToast('הגדרות AI אופסו לברירת מחדל');
+  });
+
+  updateAIEngineStatusBadge();
 }
 
 // ============================================================================
@@ -953,14 +982,165 @@ function renderAISuggestedQuestions() {
   });
 }
 
-function handleUserAIQuestion(questionText) {
-  appState.chatMessages.push({ role: 'user', text: questionText });
-  const answer = generateProfileAwareAnswer(questionText);
-  appState.chatMessages.push({ role: 'ai', text: answer });
-  renderChatThread();
+function getResolvedAIProxyUrl() {
+  const custom = (localStorage.getItem('safecart_ai_proxy_url') || '').trim();
+  if (custom) return custom;
+  if (window.location.hostname.endsWith('.vercel.app')) {
+    return '/api/chat';
+  }
+  return DEFAULT_AI_PROXY_URL;
+}
 
+function getDirectGeminiKey() {
+  return (localStorage.getItem('safecart_gemini_key') || '').trim();
+}
+
+function updateAIEngineStatusBadge() {
+  const el = document.getElementById('ai-engine-status');
+  if (!el) return;
+  const hasLive = Boolean(getResolvedAIProxyUrl() || getDirectGeminiKey());
+  el.textContent = hasLive ? 'Gemini 2.5 Flash · מחובר ✓' : 'סל-בטוח · מותאם לפרופיל';
+  el.classList.toggle('live', hasLive);
+}
+
+function openAISettingsModal() {
+  document.getElementById('input-ai-proxy-url').value =
+    localStorage.getItem('safecart_ai_proxy_url') || DEFAULT_AI_PROXY_URL;
+  document.getElementById('input-ai-direct-key').value =
+    localStorage.getItem('safecart_gemini_key') || '';
+  document.getElementById('ai-settings-backdrop').classList.remove('hidden');
+}
+
+function buildSupermarketAIContext() {
+  const p = appState.activeProfile || { displayName: 'אורח', restrictions: [], customRestrictions: [], members: [] };
+  const restrictionLabels = (p.restrictions || []).map(
+    (id) => RESTRICTION_CATALOG.find((r) => r.id === id)?.label || id
+  );
+  const bay = AISLE_SECTIONS.find((s) => s.id === appState.currentBayId) || AISLE_SECTIONS[0];
+
+  const shelfProducts = Object.values(PRODUCTS_CATALOG).map((prod) => {
+    const ev = evaluateProductStatus(prod.id, p, appState.scannedOverrides);
+    const frame = SHELF_FRAMES.find((f) => f.productId === prod.id);
+    const bayMeta = AISLE_SECTIONS.find((s) => s.id === frame?.bay);
+    return {
+      name: prod.name,
+      hebrewName: prod.hebrewName,
+      bayLabel: bayMeta?.label || 'מעבר 4',
+      statusLabel: ev.status === 'green' ? 'בטוח' : ev.status === 'yellow' ? 'לא ידוע' : 'אסור',
+      reason: `${ev.headline}${ev.detail ? ' — ' + ev.detail : ''}`,
+      price: prod.price.toFixed(2),
+      nutrition: prod.nutritionLine,
+      location: prod.shelfLocation,
+    };
+  });
+
+  return {
+    profile: {
+      displayName: p.displayName,
+      subtitle: p.subtitle,
+      members: p.members || [],
+      restrictionLabels,
+      customRestrictions: p.customRestrictions || [],
+    },
+    currentAisle: bay.aisleTitle,
+    shoppingList: appState.shoppingList.map((i) => ({ name: i.name, checked: i.checked })),
+    shelfProducts,
+  };
+}
+
+function buildClientSystemPrompt(context) {
+  const membersText = (context.profile.members || []).map((m) => `- ${m.name}: ${m.summary}`).join('\n');
+  const restrictionsText = [
+    ...(context.profile.restrictionLabels || []),
+    ...(context.profile.customRestrictions || []).map((c) => `ללא ${c}`),
+  ].join(', ') || 'ללא מגבלות מוגדרות';
+  const shoppingListText = (context.shoppingList || []).map((i) => `${i.checked ? '[נקנה] ' : ''}${i.name}`).join(', ') || 'ריקה';
+  const shelfLines = (context.shelfProducts || [])
+    .map((p) => `• ${p.name} (${p.hebrewName}) | ${p.bayLabel} | ${p.statusLabel} (${p.reason}) | ₪${p.price} | ${p.nutrition}`)
+    .join('\n');
+
+  return `אתה "עוזר סל-בטוח" — עוזר קניות חכם מבוסס AI בעגלת סופרמרקט. ענה בקצרה (2–5 משפטים), בעברית טבעית (או באנגלית אם שואלים באנגלית) על כל שאלה הקשורה לסופרמרקט, אלרגנים, רכיבים, ערכים תזונתיים, מתכונים ותחליפים. תמיד התחשב בפרופיל ובאלרגיות!\nמשתמש: ${context.profile.displayName}\n${membersText}\nמגבלות: ${restrictionsText}\nאזור נוכחי: ${context.currentAisle}\nרשימת קניות: ${shoppingListText}\nמוצרים במעבר:\n${shelfLines}`;
+}
+
+async function askLiveGeminiAI(historyMessages) {
+  const context = buildSupermarketAIContext();
+  const proxyUrl = getResolvedAIProxyUrl();
+
+  // 1. Prefer secure serverless proxy (Vercel / Cloudflare — zero API key in browser!)
+  if (proxyUrl) {
+    const res = await fetch(proxyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: historyMessages, context }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Proxy HTTP ${res.status}`);
+    }
+    if (data.reply) return data.reply;
+    throw new Error('Empty proxy reply');
+  }
+
+  // 2. Optional direct Gemini API key (if configured locally in browser settings)
+  const directKey = getDirectGeminiKey();
+  if (directKey) {
+    const contents = historyMessages.slice(-12).map((m) => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: String(m.text || '') }],
+    }));
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(directKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: buildClientSystemPrompt(context) }] },
+        contents,
+        generationConfig: { temperature: 0.6, maxOutputTokens: 512 },
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
+    }
+    const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+    if (text) return text;
+    throw new Error('Empty Gemini reply');
+  }
+
+  return null;
+}
+
+async function handleUserAIQuestion(questionText) {
+  if (appState.aiBusy) return;
+  appState.chatMessages.push({ role: 'user', text: questionText });
+  appState.aiBusy = true;
+  renderChatThread();
+  scrollChatToBottom();
+
+  try {
+    const liveReply = await askLiveGeminiAI(appState.chatMessages);
+    if (liveReply) {
+      appState.chatMessages.push({ role: 'ai', text: liveReply });
+    } else {
+      const fallback = generateProfileAwareAnswer(questionText);
+      appState.chatMessages.push({ role: 'ai', text: fallback });
+    }
+  } catch (err) {
+    const fallback = generateProfileAwareAnswer(questionText);
+    appState.chatMessages.push({
+      role: 'ai',
+      text: `${fallback}\n(לא ניתן היה להתחבר כרגע ל-Gemini החי — מוצגת תשובה מקומית)`,
+    });
+  } finally {
+    appState.aiBusy = false;
+    renderChatThread();
+    scrollChatToBottom();
+  }
+}
+
+function scrollChatToBottom() {
   const scrollArea = document.getElementById('ai-scroll-area');
-  scrollArea.scrollTop = scrollArea.scrollHeight;
+  if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
 }
 
 function generateProfileAwareAnswer(q) {
@@ -1012,15 +1192,32 @@ function generateProfileAwareAnswer(q) {
   return `לפי הפרופיל של ${profile.displayName}: יש ${byStatus.green.length} קטגוריות בטוחות (ירוק), ${byStatus.yellow.length} לבדיקה (צהוב) ו-${byStatus.red.length} אסורות (אדום). אפשר גם להוסיף "דפי לזניה" לרשימה כדי לראות המלצת התאמה חכמה!`;
 }
 
+function formatChatMarkdown(text) {
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/^\s*[-*•]\s+/gm, '• ');
+}
+
 function renderChatThread() {
   const thread = document.getElementById('ai-chat-thread');
   thread.innerHTML = '';
   appState.chatMessages.forEach((msg) => {
     const div = document.createElement('div');
     div.className = `chat-msg ${msg.role}`;
-    div.textContent = msg.text;
+    if (msg.role === 'ai') {
+      div.innerHTML = formatChatMarkdown(msg.text);
+    } else {
+      div.textContent = msg.text;
+    }
     thread.appendChild(div);
   });
+
+  if (appState.aiBusy) {
+    const typing = document.createElement('div');
+    typing.className = 'chat-msg ai typing';
+    typing.innerHTML = `<span>עוזר ה-AI חושב</span><span class="typing-dots"><span></span><span></span><span></span></span>`;
+    thread.appendChild(typing);
+  }
 }
 
 // ============================================================================
@@ -1090,7 +1287,7 @@ function initModals() {
   });
 
   // Backdrop click / Escape closes active modal
-  ['profile-modal-backdrop', 'product-modal-backdrop', 'alternatives-modal-backdrop', 'scanner-modal-backdrop'].forEach((id) => {
+  ['profile-modal-backdrop', 'product-modal-backdrop', 'alternatives-modal-backdrop', 'scanner-modal-backdrop', 'ai-settings-backdrop'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
       if (e.target.id === id) {
         stopScannerTimer();
@@ -1112,6 +1309,7 @@ function closeAllModals() {
   document.getElementById('product-modal-backdrop').classList.add('hidden');
   document.getElementById('alternatives-modal-backdrop').classList.add('hidden');
   document.getElementById('scanner-modal-backdrop').classList.add('hidden');
+  document.getElementById('ai-settings-backdrop').classList.add('hidden');
 }
 
 // --- Profile Details Pop-up ---
