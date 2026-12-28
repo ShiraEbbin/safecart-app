@@ -71,6 +71,14 @@ module.exports = async function handler(req, res) {
     return res.status(204).end();
   }
 
+  if (req.method === 'GET') {
+    return res.status(200).json({
+      ok: true,
+      configured: Boolean(process.env.GEMINI_API_KEY),
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    });
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -110,7 +118,8 @@ module.exports = async function handler(req, res) {
         contents,
         generationConfig: {
           temperature: 0.6,
-          maxOutputTokens: 512,
+          maxOutputTokens: 800,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
     });

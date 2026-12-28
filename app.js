@@ -1095,7 +1095,7 @@ async function askLiveGeminiAI(historyMessages) {
       body: JSON.stringify({
         system_instruction: { parts: [{ text: buildClientSystemPrompt(context) }] },
         contents,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 512 },
+        generationConfig: { temperature: 0.6, maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } },
       }),
     });
     const data = await res.json().catch(() => ({}));
