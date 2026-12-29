@@ -2797,3 +2797,88 @@ button, input {
   .popup-image-card { flex-direction: row; justify-content: flex-start; text-align: right; }
   .popup-crop-frame { width: 100px; height: 114px; }
 }
+/* ==========================================================================
+   AUTH GATE (2 אפשרויות בלבד + QR + מצב אורח נקי)
+   ========================================================================== */
+
+.auth-gate-main {
+  flex: 1;
+  min-height: 0;
+  padding: 24px 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-choice-card,
+.auth-qr-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 28px 30px;
+  text-align: center;
+}
+
+.auth-choice-card h1 {
+  font-family: 'Frank Ruhl Libre', 'Heebo', serif;
+  font-size: 34px;
+  font-weight: 900;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+.auth-subtitle {
+  margin: 8px 0 22px;
+  color: var(--ink-secondary);
+  font-size: 15px;
+}
+
+.auth-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-btn-lg {
+  width: 100%;
+  min-height: 54px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.auth-qr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auth-qr-top h2 {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.auth-qr-frame {
+  margin: 0 auto 20px;
+  width: 214px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+}
+
+.auth-qr-grid {
+  display: grid;
+  grid-template-columns: repeat(15, 1fr);
+  gap: 1px;
+}
+
+.auth-qr-grid span {
+  aspect-ratio: 1;
+  display: block;
+}
+
+/* הסתרת כרטיס ההתחברות העליון בכניסה ללא חשבון */
+.screen-entry.guest-mode-clean .account-card {
+  display: none;
+}
