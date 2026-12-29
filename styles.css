@@ -1801,8 +1801,8 @@ button, input {
 }
 
 .ar-frame.status-yellow {
-  border-color: var(--yellow-main);
-  background: rgba(250, 204, 21, 0.16);
+  border-color: transparent;
+  background: transparent;
 }
 
 .ar-frame.status-red {
@@ -1821,8 +1821,8 @@ button, input {
 }
 
 .ar-frame.status-yellow:hover {
-  background: rgba(250, 204, 21, 0.26);
-  box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.38);
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: none;
 }
 
 .ar-frame.status-red:hover {
