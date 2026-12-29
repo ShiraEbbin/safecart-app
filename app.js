@@ -20,7 +20,14 @@ const appState = {
   autoScanInterval: null,
   detectionsLocked: false,
   visionBusy: false,
-  liveDetections: [], // [{ productId, category, box, items }]
+  liveDetections: [], // [{ productId, category, box, items: [{ productId, box, template, tw, th }] }]
+  trackerRafId: null,
+  trackerPrevGray: null,
+  trackerCanvas: null,
+  trackerCtx: null,
+  trackerCumDx: 0,
+  trackerCumDy: 0,
+  trackerLastFrameTime: 0,
   scannedOverrides: {}, // { [productId]: true } once verified via Ingredient Label Scanner
   aiRecommendations: [],
   chatMessages: [],
@@ -541,9 +548,10 @@ async function activateCameraMode(mode, { autoFallback = true } = {}) {
     videoEl.srcObject = stream;
     await videoEl.play();
 
-    hintText.textContent = 'מצלמה חיה פעילה · כוונו למוצרים — המסגרות יינעלו אוטומטית לאחר הזיהוי';
+    hintText.textContent = 'מצלמה חיה פעילה · המסגרות נצמדות למוצרים בזמן תנועת המצלמה';
     appState.liveDetections = [];
     appState.detectionsLocked = false;
+    stopVisualARTracker();
     renderLiveCameraARBoxes();
     updateCameraLockUI();
     startAutoScanLoop();
@@ -576,6 +584,7 @@ function fallbackToFigmaShelf(message) {
 
 function stopWebcam() {
   stopAutoScanLoop();
+  stopVisualARTracker();
   appState.liveDetections = [];
   appState.detectionsLocked = false;
   renderLiveCameraARBoxes();
@@ -612,6 +621,7 @@ function updateCameraLockUI() {
 }
 
 function unlockAndRescanCamera() {
+  stopVisualARTracker();
   appState.detectionsLocked = false;
   appState.liveDetections = [];
   renderLiveCameraARBoxes();
@@ -623,7 +633,7 @@ function unlockAndRescanCamera() {
 
 function startAutoScanLoop() {
   stopAutoScanLoop();
-  // Auto-scan only UNTIL products are recognized; once recognized, boxes lock in place and stop moving!
+  // Auto-scan only UNTIL products are recognized; once recognized, real-time AR tracking anchors boxes to the products!
   setTimeout(() => {
     if (appState.cameraMode === 'webcam' && !appState.detectionsLocked && !isAnyModalOpen()) {
       runLiveCameraRecognition({ manual: false });
@@ -648,19 +658,347 @@ function isAnyModalOpen() {
     .some((id) => !document.getElementById(id)?.classList.contains('hidden'));
 }
 
+// Compute exact visible source crop of #webcam-video matching CSS `object-fit: cover`
+// so Gemini Vision boxes and 60 FPS AR tracking align 1:1 with what the user sees on screen!
+function getVisibleVideoCrop(video) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const cw = video.clientWidth || vw;
+  const ch = video.clientHeight || vh;
+  const videoRatio = vw / vh;
+  const boxRatio = cw / ch;
+
+  let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (videoRatio > boxRatio) {
+    sw = vh * boxRatio;
+    sx = (vw - sw) / 2;
+  } else {
+    sh = vw / boxRatio;
+    sy = (vh - sh) / 2;
+  }
+  return { sx, sy, sw, sh, cw, ch };
+}
+
 function captureWebcamFrameBase64() {
   const video = document.getElementById('webcam-video');
   if (!video || !video.videoWidth || !video.videoHeight) return null;
+  const { sx, sy, sw, sh } = getVisibleVideoCrop(video);
   const maxW = 640;
-  const scale = Math.min(1, maxW / video.videoWidth);
-  const w = Math.round(video.videoWidth * scale);
-  const h = Math.round(video.videoHeight * scale);
+  const scale = Math.min(1, maxW / sw);
+  const w = Math.max(64, Math.round(sw * scale));
+  const h = Math.max(64, Math.round(sh * scale));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(video, 0, 0, w, h);
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
   return canvas.toDataURL('image/jpeg', 0.74).split(',')[1];
+}
+
+// ============================================================================
+// REAL-TIME VISUAL AR TRACKER (WORLD-LOCKED BOXES THAT FOLLOW PHYSICAL PRODUCTS!)
+// Uses fast coarse-to-fine grayscale block matching + per-product template refinement.
+// ============================================================================
+
+const TRACK_W = 160;
+const TRACK_H = 90;
+
+function grabTrackGrayFrame() {
+  const video = document.getElementById('webcam-video');
+  if (!video || !video.videoWidth || !video.videoHeight || video.readyState < 2) return null;
+  if (!appState.trackerCanvas) {
+    appState.trackerCanvas = document.createElement('canvas');
+    appState.trackerCanvas.width = TRACK_W;
+    appState.trackerCanvas.height = TRACK_H;
+    appState.trackerCtx = appState.trackerCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const { sx, sy, sw, sh } = getVisibleVideoCrop(video);
+  appState.trackerCtx.drawImage(video, sx, sy, sw, sh, 0, 0, TRACK_W, TRACK_H);
+  const rgba = appState.trackerCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
+  const gray = new Uint8Array(TRACK_W * TRACK_H);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+    // Fast integer luma approximation
+    gray[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+  }
+  return gray;
+}
+
+// Capture a compact normalized grayscale template patch from the center of a detected product box
+function extractBoxTemplate(gray, box) {
+  if (!gray || !box) return null;
+  const [ymin, xmin, ymax, xmax] = box;
+  const bx1 = Math.max(0, Math.min(TRACK_W - 1, Math.round((xmin / 1000) * TRACK_W)));
+  const by1 = Math.max(0, Math.min(TRACK_H - 1, Math.round((ymin / 1000) * TRACK_H)));
+  const bx2 = Math.max(bx1 + 6, Math.min(TRACK_W, Math.round((xmax / 1000) * TRACK_W)));
+  const by2 = Math.max(by1 + 6, Math.min(TRACK_H, Math.round((ymax / 1000) * TRACK_H)));
+
+  // Use inner 70% of box (avoids background border pixels!)
+  const bw = bx2 - bx1;
+  const bh = by2 - by1;
+  const ix = bx1 + Math.round(bw * 0.15);
+  const iy = by1 + Math.round(bh * 0.15);
+  const tw = Math.max(8, Math.min(28, Math.round(bw * 0.7)));
+  const th = Math.max(8, Math.min(28, Math.round(bh * 0.7)));
+  if (ix + tw > TRACK_W || iy + th > TRACK_H) return null;
+
+  const patch = new Uint8Array(tw * th);
+  let sum = 0;
+  for (let y = 0; y < th; y++) {
+    const rowOff = (iy + y) * TRACK_W + ix;
+    for (let x = 0; x < tw; x++) {
+      const v = gray[rowOff + x];
+      patch[y * tw + x] = v;
+      sum += v;
+    }
+  }
+  const mean = sum / patch.length;
+  return { patch, tw, th, mean, offsetXFrac: (ix - bx1) / bw, offsetYFrac: (iy - by1) / bh };
+}
+
+// Estimate global camera pan (dx, dy) in TRACK_W x TRACK_H pixels between prev and curr frames
+function estimateGlobalCameraShift(prev, curr) {
+  const marginX = 24;
+  const marginY = 16;
+  const stepSample = 3;
+
+  const scoreShift = (dx, dy) => {
+    let sad = 0;
+    let count = 0;
+    for (let y = marginY; y < TRACK_H - marginY; y += stepSample) {
+      const py = y - dy;
+      const currRow = y * TRACK_W;
+      const prevRow = py * TRACK_W;
+      for (let x = marginX; x < TRACK_W - marginX; x += stepSample) {
+        const d = curr[currRow + x] - prev[prevRow + (x - dx)];
+        sad += d < 0 ? -d : d;
+        count++;
+      }
+    }
+    return count > 0 ? sad / count : 999;
+  };
+
+  // Coarse search (-18..+18 step 3)
+  let bestDx = 0;
+  let bestDy = 0;
+  let bestScore = scoreShift(0, 0);
+
+  for (let dy = -12; dy <= 12; dy += 3) {
+    for (let dx = -18; dx <= 18; dx += 3) {
+      if (dx === 0 && dy === 0) continue;
+      const s = scoreShift(dx, dy);
+      if (s < bestScore) {
+        bestScore = s;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+  }
+
+  // Fine search around coarse winner (-2..+2 step 1)
+  const cDx = bestDx;
+  const cDy = bestDy;
+  for (let dy = cDy - 2; dy <= cDy + 2; dy++) {
+    for (let dx = cDx - 2; dx <= cDx + 2; dx++) {
+      if (Math.abs(dx) > 20 || Math.abs(dy) > 14) continue;
+      const s = scoreShift(dx, dy);
+      if (s < bestScore) {
+        bestScore = s;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+  }
+
+  // Ignore tiny sensor noise when camera is completely still
+  if (Math.abs(bestDx) <= 1 && Math.abs(bestDy) <= 1 && scoreShift(0, 0) - bestScore < 0.7) {
+    return { dx: 0, dy: 0, confidence: bestScore };
+  }
+  return { dx: bestDx, dy: bestDy, confidence: bestScore };
+}
+
+// Local template refinement keeps each product box anchored tightly to its physical package (zero drift!)
+function refineItemWithTemplate(curr, item) {
+  const tpl = item.template;
+  if (!tpl) return;
+  const [ymin, xmin, ymax, xmax] = item.box;
+  const bw = ((xmax - xmin) / 1000) * TRACK_W;
+  const bh = ((ymax - ymin) / 1000) * TRACK_H;
+  const baseX = Math.round((xmin / 1000) * TRACK_W + bw * tpl.offsetXFrac);
+  const baseY = Math.round((ymin / 1000) * TRACK_H + bh * tpl.offsetYFrac);
+
+  // Skip local refinement if the product is partially off-screen
+  if (baseX < 4 || baseY < 4 || baseX + tpl.tw >= TRACK_W - 4 || baseY + tpl.th >= TRACK_H - 4) {
+    return;
+  }
+
+  const evalAt = (ox, oy) => {
+    let sum = 0;
+    const n = tpl.tw * tpl.th;
+    for (let y = 0; y < tpl.th; y += 2) {
+      const row = (oy + y) * TRACK_W + ox;
+      for (let x = 0; x < tpl.tw; x += 2) {
+        sum += curr[row + x];
+      }
+    }
+    const currMean = sum / Math.ceil(tpl.th / 2) / Math.ceil(tpl.tw / 2);
+    const meanDiff = currMean - tpl.mean;
+
+    let sad = 0;
+    let cnt = 0;
+    for (let y = 0; y < tpl.th; y += 2) {
+      const row = (oy + y) * TRACK_W + ox;
+      const tRow = y * tpl.tw;
+      for (let x = 0; x < tpl.tw; x += 2) {
+        const diff = (curr[row + x] - meanDiff) - tpl.patch[tRow + x];
+        sad += diff < 0 ? -diff : diff;
+        cnt++;
+      }
+    }
+    return cnt > 0 ? sad / cnt : 999;
+  };
+
+  let bestOx = baseX;
+  let bestOy = baseY;
+  let bestErr = evalAt(baseX, baseY);
+
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const err = evalAt(baseX + dx, baseY + dy);
+      if (err + 0.6 < bestErr) {
+        bestErr = err;
+        bestOx = baseX + dx;
+        bestOy = baseY + dy;
+      }
+    }
+  }
+
+  // Only snap if template match is genuinely confident (low error)
+  if (bestErr < 26 && (bestOx !== baseX || bestOy !== baseY)) {
+    const corrX = ((bestOx - baseX) / TRACK_W) * 1000 * 0.45;
+    const corrY = ((bestOy - baseY) / TRACK_H) * 1000 * 0.45;
+    item.box[1] += corrX;
+    item.box[3] += corrX;
+    item.box[0] += corrY;
+    item.box[2] += corrY;
+  }
+}
+
+function startVisualARTracker(referenceGray) {
+  stopVisualARTracker();
+  appState.trackerPrevGray = referenceGray || grabTrackGrayFrame();
+  appState.trackerCumDx = 0;
+  appState.trackerCumDy = 0;
+  appState.trackerLastFrameTime = performance.now();
+
+  // Attach visual template patches to each tracked product item
+  if (appState.trackerPrevGray) {
+    appState.liveDetections.forEach((group) => {
+      (group.items || []).forEach((item) => {
+        item.template = extractBoxTemplate(appState.trackerPrevGray, item.box);
+      });
+    });
+  }
+
+  const tick = (now) => {
+    if (appState.cameraMode !== 'webcam' || !appState.detectionsLocked || !appState.liveDetections.length) {
+      appState.trackerRafId = null;
+      return;
+    }
+
+    // ~30 FPS tracking cadence (smooth visual motion, ultra-low battery/CPU on tablets!)
+    if (now - appState.trackerLastFrameTime >= 33 && !isAnyModalOpen()) {
+      appState.trackerLastFrameTime = now;
+      const currGray = grabTrackGrayFrame();
+      if (currGray && appState.trackerPrevGray) {
+        const { dx, dy } = estimateGlobalCameraShift(appState.trackerPrevGray, currGray);
+        appState.trackerPrevGray = currGray;
+
+        if (dx !== 0 || dy !== 0) {
+          const shiftX = (dx / TRACK_W) * 1000;
+          const shiftY = (dy / TRACK_H) * 1000;
+          appState.trackerCumDx += shiftX;
+          appState.trackerCumDy += shiftY;
+
+          let anyVisibleOnScreen = false;
+          appState.liveDetections.forEach((group) => {
+            let minY = Infinity, minX = Infinity, maxY = -Infinity, maxX = -Infinity;
+            (group.items || []).forEach((item) => {
+              item.box[1] += shiftX;
+              item.box[3] += shiftX;
+              item.box[0] += shiftY;
+              item.box[2] += shiftY;
+
+              // Snap tightly onto the product's own visual patch to prevent drift!
+              refineItemWithTemplate(currGray, item);
+
+              if (item.box[3] > 20 && item.box[1] < 980 && item.box[2] > 20 && item.box[0] < 980) {
+                anyVisibleOnScreen = true;
+              }
+              minY = Math.min(minY, item.box[0]);
+              minX = Math.min(minX, item.box[1]);
+              maxY = Math.max(maxY, item.box[2]);
+              maxX = Math.max(maxX, item.box[3]);
+            });
+            group.box = [minY, minX, maxY, maxX];
+          });
+
+          updateLiveCameraARBoxPositions();
+
+          // If user panned all tracked products completely off-screen, auto-rescan the new shelf!
+          if (!anyVisibleOnScreen) {
+            unlockAndRescanCamera();
+            return;
+          }
+        }
+      }
+    }
+
+    appState.trackerRafId = requestAnimationFrame(tick);
+  };
+
+  appState.trackerRafId = requestAnimationFrame(tick);
+}
+
+function stopVisualARTracker() {
+  if (appState.trackerRafId) {
+    cancelAnimationFrame(appState.trackerRafId);
+    appState.trackerRafId = null;
+  }
+  appState.trackerPrevGray = null;
+}
+
+// Fast DOM position updater (updates existing elements in-place at 30-60 FPS without recreating DOM nodes!)
+function updateLiveCameraARBoxPositions() {
+  const layer = document.getElementById('webcam-boxes-layer');
+  if (!layer) return;
+
+  const applyBoxStyle = (el, box) => {
+    const [ymin, xmin, ymax, xmax] = box;
+    const offscreen = xmax <= 5 || xmin >= 995 || ymax <= 5 || ymin >= 995;
+    if (offscreen) {
+      el.style.display = 'none';
+      return;
+    }
+    el.style.display = '';
+    const clampedTop = Math.max(0, ymin / 10);
+    const clampedLeft = Math.max(0, xmin / 10);
+    const clampedBottom = Math.min(100, ymax / 10);
+    const clampedRight = Math.min(100, xmax / 10);
+    el.style.top = `${clampedTop}%`;
+    el.style.left = `${clampedLeft}%`;
+    el.style.height = `${Math.max(2, clampedBottom - clampedTop)}%`;
+    el.style.width = `${Math.max(2, clampedRight - clampedLeft)}%`;
+  };
+
+  appState.liveDetections.forEach((group, gIdx) => {
+    const frameEl = layer.querySelector(`.live-ar-box[data-group-idx="${gIdx}"]`);
+    if (frameEl) applyBoxStyle(frameEl, group.box);
+    (group.items || []).forEach((item, iIdx) => {
+      const hitEl = layer.querySelector(`.live-ar-hitbox[data-group-idx="${gIdx}"][data-item-idx="${iIdx}"]`);
+      if (hitEl) applyBoxStyle(hitEl, item.box);
+    });
+  });
 }
 
 function buildKnownVisionCatalog() {
@@ -745,6 +1083,7 @@ function mergeSameCategoryDetections(detections) {
 async function runLiveCameraRecognition({ manual = false } = {}) {
   if (appState.visionBusy || appState.cameraMode !== 'webcam' || !appState.webcamStream) return;
   const imageBase64 = captureWebcamFrameBase64();
+  const scanReferenceGray = grabTrackGrayFrame();
   if (!imageBase64) {
     if (manual) showToast('המצלמה עדיין מתאתחלת — נסו שוב בעוד רגע.');
     return;
@@ -827,14 +1166,15 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
     appState.liveDetections = mergedDetections;
 
     if (mergedDetections.length > 0) {
-      // Lock recognized boxes in place so they NEVER jump or move until user clicks "סרוק שוב"!
+      // Anchor recognized boxes to the physical products via real-time visual tracking!
       appState.detectionsLocked = true;
       stopAutoScanLoop();
       renderLiveCameraARBoxes();
       updateCameraLockUI();
+      startVisualARTracker(scanReferenceGray);
 
       const firstProd = PRODUCTS_CATALOG[mergedDetections[0].productId];
-      if (statusEl) statusEl.textContent = 'מוצרים זוהו וננעלו · הקישו על מוצר לפרטים';
+      if (statusEl) statusEl.textContent = 'מעקב AR פעיל · המסגרות צמודות למוצרים';
       // Trigger contextual AI pairing if lasagna / soup / pasta is recognized live!
       checkAIPairingTrigger(firstProd.name + ' ' + firstProd.hebrewName);
     } else {
@@ -873,7 +1213,7 @@ function renderLiveCameraARBoxes() {
     return { topPct, leftPct, widthPct, heightPct };
   };
 
-  appState.liveDetections.forEach((group) => {
+  appState.liveDetections.forEach((group, gIdx) => {
     const primaryProd = PRODUCTS_CATALOG[group.productId];
     if (!primaryProd) return;
     const ev = evaluateProductStatus(group.productId, appState.activeProfile, appState.scannedOverrides);
@@ -882,6 +1222,7 @@ function renderLiveCameraARBoxes() {
     // 1. Render ONE unified visual category rectangle around all matching items
     const frameEl = document.createElement('div');
     frameEl.className = `live-ar-box status-${ev.status}`;
+    frameEl.dataset.groupIdx = String(gIdx);
     frameEl.style.top = `${outer.topPct}%`;
     frameEl.style.left = `${outer.leftPct}%`;
     frameEl.style.width = `${outer.widthPct}%`;
@@ -908,13 +1249,15 @@ function renderLiveCameraARBoxes() {
     layer.appendChild(frameEl);
 
     // 2. Render an individual invisible clickable hit-zone for EACH separate product inside the rectangle!
-    items.forEach((item) => {
+    items.forEach((item, iIdx) => {
       const prod = PRODUCTS_CATALOG[item.productId];
       if (!prod) return;
       const sub = toBoxRect(item.box);
       const hitEl = document.createElement('button');
       hitEl.type = 'button';
       hitEl.className = 'live-ar-hitbox';
+      hitEl.dataset.groupIdx = String(gIdx);
+      hitEl.dataset.itemIdx = String(iIdx);
       hitEl.setAttribute('aria-label', prod.name);
       hitEl.style.top = `${sub.topPct}%`;
       hitEl.style.left = `${sub.leftPct}%`;

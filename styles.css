@@ -1471,11 +1471,10 @@ button, input {
   border-style: solid;
   pointer-events: auto;
   cursor: pointer;
-  transition: all 0.25s ease;
   padding: 0;
   background: transparent;
-  animation: fadeIn 0.22s ease;
   z-index: 6;
+  will-change: top, left, width, height;
 }
 
 /* Individual clickable product hit-zone layered inside a merged category rectangle */
@@ -1488,6 +1487,7 @@ button, input {
   z-index: 9;
   border-radius: 8px;
   padding: 0;
+  will-change: top, left, width, height;
   transition: background-color 0.14s ease;
 }
 
