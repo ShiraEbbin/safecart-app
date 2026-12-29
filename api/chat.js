@@ -105,42 +105,60 @@ module.exports = async function handler(req, res) {
       parts: [{ text: String(m.text || '').slice(0, 1500) }],
     }));
 
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const candidateModels = process.env.GEMINI_MODEL
+      ? [process.env.GEMINI_MODEL]
+      : [
+          'gemini-3.5-flash-lite',
+          'gemini-2.5-flash-lite',
+          'gemini-3-flash',
+          'gemini-2.0-flash',
+        ];
 
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: buildSystemInstruction(context) }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.6,
-          maxOutputTokens: 800,
-        },
-      }),
-    });
+    let lastStatus = 502;
+    let lastError = 'No Gemini model responded.';
 
-    const data = await geminiRes.json();
+    for (const model of candidateModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    if (!geminiRes.ok) {
-      const msg = data?.error?.message || `Gemini API error (${geminiRes.status})`;
-      return res.status(geminiRes.status).json({ error: msg });
+      const geminiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: {
+            parts: [{ text: buildSystemInstruction(context) }],
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.6,
+            maxOutputTokens: 800,
+          },
+        }),
+      });
+
+      const data = await geminiRes.json().catch(() => ({}));
+
+      if (geminiRes.ok) {
+        const replyText =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('')
+            .trim() || '';
+
+        if (replyText) {
+          return res.status(200).json({ reply: replyText, model });
+        }
+      }
+
+      lastStatus = geminiRes.status;
+      lastError = data?.error?.message || `Gemini API error (${geminiRes.status})`;
+
+      // Retry next fallback model on temporary high demand (503), rate limit (429), or deprecated/unavailable model (404)
+      if (![404, 429, 500, 503].includes(geminiRes.status)) {
+        break;
+      }
     }
 
-    const replyText =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || '')
-        .join('')
-        .trim() || '';
-
-    if (!replyText) {
-      return res.status(502).json({ error: 'Empty response from Gemini.' });
-    }
-
-    return res.status(200).json({ reply: replyText, model });
+    return res.status(lastStatus).json({ error: lastError });
   } catch (err) {
     return res.status(500).json({ error: err?.message || 'Internal server error' });
   }
