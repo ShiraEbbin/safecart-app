@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>סל-בטוח — חיבור הטלפון לעגלה</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Heebo', -apple-system, sans-serif;
+      background: #F7F6F2;
+      color: #1E1B18;
+      min-height: 100vh;
+      padding: 18px 16px 32px;
+      display: flex;
+      justify-content: center;
+    }
+    .phone-card {
+      width: 100%;
+      max-width: 440px;
+      background: #FFFFFF;
+      border: 1px solid #E5E2DC;
+      border-radius: 24px;
+      padding: 22px 20px;
+      box-shadow: 0 12px 34px rgba(30, 27, 24, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      align-self: flex-start;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: #2F7D6E;
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+    }
+    h1 { font-size: 20px; font-weight: 800; }
+    .sub { font-size: 13px; color: #6B655E; margin-top: 2px; }
+    .code-badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #E7F3EE;
+      color: #164E43;
+      font-weight: 800;
+      font-size: 13px;
+      direction: ltr;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 800;
+      margin-bottom: 6px;
+      color: #1E1B18;
+    }
+    input[type="text"] {
+      width: 100%;
+      height: 44px;
+      padding: 0 13px;
+      border-radius: 12px;
+      border: 1.5px solid #E5E2DC;
+      background: #FAF9F6;
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+    }
+    input[type="text"]:focus {
+      border-color: #2F7D6E;
+      background: #FFFFFF;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      padding: 8px 12px;
+      border-radius: 12px;
+      border: 1.5px solid #E5E2DC;
+      background: #FFFFFF;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #1E1B18;
+    }
+    .chip.active {
+      border-color: #2F7D6E;
+      background: #E7F3EE;
+      color: #164E43;
+    }
+    .items-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-radius: 11px;
+      background: #F7F6F2;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .item-row button {
+      border: none;
+      background: none;
+      color: #991B1B;
+      font-size: 16px;
+      cursor: pointer;
+      font-weight: 800;
+    }
+    .add-row {
+      display: flex;
+      gap: 6px;
+    }
+    .btn-add {
+      height: 44px;
+      padding: 0 16px;
+      border-radius: 12px;
+      border: 1px solid #D5D0C7;
+      background: #F1EFEA;
+      font-family: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-sync {
+      width: 100%;
+      height: 50px;
+      border: none;
+      border-radius: 14px;
+      background: #2F7D6E;
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(47, 125, 110, 0.28);
+    }
+    .btn-sync:disabled { opacity: 0.7; }
+    .status {
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-align: center;
+      display: none;
+    }
+    .status.ok { display: block; background: #ECFDF3; color: #166534; border: 1px solid #86EFAC; }
+    .status.err { display: block; background: #FEF2F2; color: #991B1B; border: 1px solid #FCA5A5; }
+  </style>
+</head>
+<body>
+  <div class="phone-card">
+    <div class="brand">
+      <div class="brand-left">
+        <div class="logo">🛒</div>
+        <div>
+          <h1>סל-בטוח · חיבור לעגלה</h1>
+          <div class="sub">שלחו פרופיל ורשימת קניות לטאבלט בזמן אמת</div>
+        </div>
+      </div>
+      <span class="code-badge" id="code-badge">----</span>
+    </div>
+
+    <div>
+      <label for="pair-code">קוד העגלה (4 ספרות מהטאבלט):</label>
+      <input type="text" id="pair-code" dir="ltr" inputmode="numeric" maxlength="6" placeholder="למשל: 4829" />
+    </div>
+
+    <div>
+      <label for="user-name">שם המשתמש:</label>
+      <input type="text" id="user-name" value="שירה ויונתן" placeholder="השם שלך..." />
+    </div>
+
+    <div>
+      <label>מגבלות תזונה ואלרגיות:</label>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div>
+      <label>רשימת קניות לסנכרון:</label>
+      <div class="items-wrap" id="items-list"></div>
+      <div class="add-row" style="margin-top:8px;">
+        <input type="text" id="new-item" placeholder="הוסיפו מוצר לרשימה..." />
+        <button type="button" class="btn-add" id="btn-add-item">+</button>
+      </div>
+    </div>
+
+    <button type="button" class="btn-sync" id="btn-sync">סנכרן לעגלה עכשיו ✓</button>
+    <div class="status" id="status-box"></div>
+  </div>
+
+  <script>
+    const PRESETS = [
+      { id: 'gluten_free', label: 'ללא גלוטן' },
+      { id: 'nut_free', label: 'ללא אגוזים ופיסטוק' },
+      { id: 'low_sodium', label: 'דל נתרן' },
+      { id: 'high_protein', label: 'עתיר חלבון' },
+      { id: 'lactose_free', label: 'ללא לקטוז' },
+      { id: 'vegan', label: 'טבעוני' },
+      { id: 'low_sugar', label: 'דל סוכר' },
+    ];
+
+    const params = new URLSearchParams(window.location.search);
+    const codeInput = document.getElementById('pair-code');
+    const codeBadge = document.getElementById('code-badge');
+    const nameInput = document.getElementById('user-name');
+    const statusBox = document.getElementById('status-box');
+
+    const initialCode = (params.get('code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (initialCode) {
+      codeInput.value = initialCode;
+      codeBadge.textContent = `#${initialCode}`;
+    }
+    if (params.get('user')) nameInput.value = params.get('user');
+
+    let selectedRestrictions = params.get('restrictions')
+      ? params.get('restrictions').split(',').map((s) => s.trim()).filter(Boolean)
+      : ['gluten_free', 'nut_free'];
+
+    let items = params.get('items')
+      ? params.get('items').split(',').map((s) => s.trim()).filter(Boolean)
+      : ['Crisp Oats', 'שקדי מרק מיני ללא גלוטן · הדר', 'לזניה', 'חלב 3%'];
+
+    codeInput.addEventListener('input', () => {
+      const c = codeInput.value.trim().toUpperCase();
+      codeBadge.textContent = c ? `#${c}` : '----';
+    });
+
+    function renderChips() {
+      const el = document.getElementById('chips');
+      el.innerHTML = '';
+      PRESETS.forEach((p) => {
+        const active = selectedRestrictions.includes(p.id) || selectedRestrictions.includes(p.label);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `chip${active ? ' active' : ''}`;
+        btn.textContent = active ? `✓ ${p.label}` : p.label;
+        btn.addEventListener('click', () => {
+          if (active) {
+            selectedRestrictions = selectedRestrictions.filter((r) => r !== p.id && r !== p.label);
+          } else {
+            selectedRestrictions.push(p.id);
+          }
+          renderChips();
+        });
+        el.appendChild(btn);
+      });
+    }
+
+    function renderItems() {
+      const el = document.getElementById('items-list');
+      el.innerHTML = '';
+      items.forEach((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'item-row';
+        row.innerHTML = `<span>${item}</span><button type="button" aria-label="הסר">×</button>`;
+        row.querySelector('button').addEventListener('click', () => {
+          items.splice(idx, 1);
+          renderItems();
+        });
+        el.appendChild(row);
+      });
+    }
+
+    const addItem = () => {
+      const inp = document.getElementById('new-item');
+      const v = inp.value.trim();
+      if (!v) return;
+      items.push(v);
+      inp.value = '';
+      renderItems();
+    };
+    document.getElementById('btn-add-item').addEventListener('click', addItem);
+    document.getElementById('new-item').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addItem(); }
+    });
+
+    const PAIR_API = window.location.hostname.endsWith('.vercel.app')
+      ? '/api/pair'
+      : 'https://safecart-app.vercel.app/api/pair';
+
+    document.getElementById('btn-sync').addEventListener('click', async () => {
+      const code = codeInput.value.trim().toUpperCase();
+      if (code.length < 4) {
+        statusBox.className = 'status err';
+        statusBox.textContent = 'יש להזין קוד עגלה בן 4 ספרות מהטאבלט.';
+        return;
+      }
+      const btn = document.getElementById('btn-sync');
+      btn.disabled = true;
+      btn.textContent = 'מסנכרן לעגלה...';
+      statusBox.className = 'status';
+
+      try {
+        const res = await fetch(PAIR_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code,
+            user: nameInput.value.trim() || 'משתמש מהטלפון',
+            restrictions: selectedRestrictions,
+            items,
+            cart: params.get('cart') || '14',
+            lane: params.get('lane') || '4',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        statusBox.className = 'status ok';
+        statusBox.textContent = 'סונכרן בהצלחה! הטאבלט מתחבר כעת עם הפרופיל ורשימת הקניות שלך ✓';
+      } catch (err) {
+        statusBox.className = 'status err';
+        statusBox.textContent = 'שגיאה בסנכרון — נסו שוב בעוד רגע.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'עדכן סנכרון לעגלה ✓';
+      }
+    });
+
+    renderChips();
+    renderItems();
+  </script>
+</body>
+</html>

@@ -6,6 +6,9 @@
     },
     "api/scan.js": {
       "maxDuration": 30
+    },
+    "api/pair.js": {
+      "maxDuration": 15
     }
   }
 }

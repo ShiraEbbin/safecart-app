@@ -598,6 +598,37 @@
       </div>
     </div>
 
+    <!-- ============================================================
+         POP-UP 6: REAL-TIME PHONE QR PAIRING MODAL (Tablet <-> Phone Sync)
+         ============================================================ -->
+    <div class="modal-backdrop hidden" id="qr-pair-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-pair-title">
+      <div class="profile-popover-card qr-pair-card">
+        <div class="popover-header">
+          <div>
+            <h3 id="qr-pair-title">חיבור הטלפון לעגלה באמצעות QR</h3>
+            <p class="popover-sub">סרקו עם מצלמת הטלפון או הזינו את הקוד באפליקציה כדי לסנכרן פרופיל ורשימת קניות בזמן אמת</p>
+          </div>
+          <button type="button" class="icon-close-btn" id="btn-close-qr-pair" aria-label="סגור חלון QR">✕</button>
+        </div>
+
+        <div class="qr-pair-body">
+          <div class="qr-img-box">
+            <img id="qr-pair-img" alt="קוד QR לחיבור הטלפון לעגלה" width="210" height="210" />
+          </div>
+          <div class="qr-code-readout">
+            <span class="qr-code-label">קוד חיבור לעגלה</span>
+            <div class="qr-code-digits" id="qr-pair-code-digits" dir="ltr">----</div>
+            <div class="qr-wait-pill" id="qr-pair-status">ממתין לחיבור מהטלפון...</div>
+          </div>
+        </div>
+
+        <div class="popover-footer">
+          <button type="button" class="btn-outline-teal small" id="btn-qr-refresh-code">קוד חדש</button>
+          <button type="button" class="btn-secondary small" id="btn-qr-cancel">ביטול</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Subtle Help / QR Toast Dialog -->
     <div class="toast-snackbar hidden" id="toast-snackbar" role="status" aria-live="polite"></div>
   </div>

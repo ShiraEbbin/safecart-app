@@ -1,8 +1,9 @@
 // סל-בטוח (SafeCart AI) — Interactive Application Controller
 
-// Live Gemini Proxy Endpoints (hosted on Vercel — works for both Vercel & GitHub Pages!)
+// Live Gemini & Pairing Proxy Endpoints (hosted on Vercel — works for both Vercel & GitHub Pages!)
 const DEFAULT_AI_PROXY_URL = 'https://safecart-app.vercel.app/api/chat';
 const DEFAULT_VISION_PROXY_URL = 'https://safecart-app.vercel.app/api/scan';
+const DEFAULT_PAIR_PROXY_URL = 'https://safecart-app.vercel.app/api/pair';
 
 // Sync profile, restrictions, shopping list, cart & lane from companion mobile app URL parameters
 (function syncFromCompanionUrl() {
@@ -35,6 +36,9 @@ const appState = {
   activeProfile: null,
   companionCart: null,
   companionLane: null,
+  activePairCode: null,
+  lastPairSyncedAt: 0,
+  pairPollTimer: null,
   shoppingList: [],
   shoppingListCollapsed: false,
   cameraMode: 'webcam', // 'webcam' | 'shelf' (tries real webcam first, falls back to Figma shelf)
@@ -129,8 +133,7 @@ function matchProductIdByName(itemName) {
   return null;
 }
 
-function applyCompanionSyncOnLoad() {
-  const sync = window.SafeCartCompanionSync;
+function applyCompanionPayload(sync, { liveUpdate = false } = {}) {
   if (!sync) return;
 
   if (sync.cart) {
@@ -171,7 +174,7 @@ function applyCompanionSyncOnLoad() {
     customRestrictions,
   };
 
-  if (sync.items && sync.items.length > 0) {
+  if (Array.isArray(sync.items)) {
     appState.shoppingList = sync.items.map((name, idx) => ({
       id: `sync_${idx}_${Date.now()}`,
       name,
@@ -179,13 +182,17 @@ function applyCompanionSyncOnLoad() {
       category: 'מסונכרן',
       checked: false,
     }));
-  } else {
-    appState.shoppingList = [];
+  }
+
+  if (liveUpdate && appState.currentScreen === 'scan') {
+    onProfileRestrictionsChanged();
+    showToast(`עודכן מהטלפון: ${displayName} ✓`);
+    return;
   }
 
   enterScanningScreen();
 
-  // If companion URL specified a lane matching bay2 or bay3, scroll the demo panorama there cleanly
+  // If companion URL/payload specified a lane matching bay2 or bay3, scroll the demo panorama there cleanly
   if (sync.lane) {
     const laneLower = sync.lane.toLowerCase();
     let targetBay = null;
@@ -204,7 +211,95 @@ function applyCompanionSyncOnLoad() {
     }
   }
 
-  showToast(`הפרופיל של ${displayName} סונכרן מהאפליקציה הניידת ✓`);
+  showToast(`הפרופיל של ${displayName} סונכרן מהטלפון ✓`);
+}
+
+function applyCompanionSyncOnLoad() {
+  const sync = window.SafeCartCompanionSync;
+  if (!sync) return;
+  applyCompanionPayload(sync, { liveUpdate: false });
+}
+
+// ============================================================================
+// REAL-TIME PHONE <-> TABLET QR PAIRING (/api/pair)
+// ============================================================================
+
+function getResolvedPairProxyUrl() {
+  if (window.location.hostname.endsWith('.vercel.app')) {
+    return '/api/pair';
+  }
+  return DEFAULT_PAIR_PROXY_URL;
+}
+
+function generatePairingCode() {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function openQRPairModal() {
+  startFreshQRPairSession();
+  document.getElementById('qr-pair-backdrop').classList.remove('hidden');
+}
+
+function startFreshQRPairSession() {
+  stopPairPolling();
+  const code = generatePairingCode();
+  appState.activePairCode = code;
+  appState.lastPairSyncedAt = 0;
+
+  document.getElementById('qr-pair-code-digits').textContent = code;
+  const statusEl = document.getElementById('qr-pair-status');
+  statusEl.className = 'qr-wait-pill';
+  statusEl.textContent = 'ממתין לסריקה או הזנת קוד מהטלפון...';
+
+  const baseOrigin = window.location.hostname.endsWith('.vercel.app')
+    ? window.location.origin
+    : 'https://safecart-app.vercel.app';
+  const pairPageUrl = `${baseOrigin}/pair.html?code=${encodeURIComponent(code)}`;
+  const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(pairPageUrl)}`;
+  document.getElementById('qr-pair-img').src = qrImgUrl;
+
+  startPairPolling(code, 1600);
+}
+
+function startPairPolling(code, intervalMs = 1600) {
+  stopPairPolling();
+  const poll = async () => {
+    if (!appState.activePairCode || appState.activePairCode !== code) return;
+    try {
+      const res = await fetch(`${getResolvedPairProxyUrl()}?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (data.ok && data.paired && data.payload && data.payload.syncedAt > appState.lastPairSyncedAt) {
+        const isFirstSync = appState.lastPairSyncedAt === 0;
+        appState.lastPairSyncedAt = data.payload.syncedAt;
+
+        if (isFirstSync) {
+          const statusEl = document.getElementById('qr-pair-status');
+          if (statusEl) {
+            statusEl.className = 'qr-wait-pill connected';
+            statusEl.textContent = `מחובר! מסנכרן את ${data.payload.user || 'הפרופיל'} ✓`;
+          }
+          setTimeout(() => {
+            document.getElementById('qr-pair-backdrop').classList.add('hidden');
+            applyCompanionPayload(data.payload, { liveUpdate: false });
+            // Keep gentle background polling (every 4s) so edits on the phone update the cart live!
+            startPairPolling(code, 4000);
+          }, 350);
+        } else {
+          applyCompanionPayload(data.payload, { liveUpdate: true });
+        }
+      }
+    } catch (_) {}
+  };
+
+  poll();
+  appState.pairPollTimer = setInterval(poll, intervalMs);
+}
+
+function stopPairPolling() {
+  if (appState.pairPollTimer) {
+    clearInterval(appState.pairPollTimer);
+    appState.pairPollTimer = null;
+  }
 }
 
 function initEntryScreen() {
@@ -246,12 +341,22 @@ function initEntryScreen() {
     startSessionWithAccount(account);
   });
 
-  // QR login shortcut (keep direct user gesture for tablet/iOS Safari camera permission!)
+  // QR Pairing -> opens real scannable QR code + 4-digit pairing code modal for phone sync!
   document.getElementById('btn-qr-login').addEventListener('click', () => {
-    const account = DEMO_ACCOUNTS.find((a) => a.id === appState.selectedAccountId) || DEMO_ACCOUNTS[0];
-    startSessionWithAccount(account);
-    showToast(`קוד QR נסרק — חובר הפרופיל של ${account.displayName}`);
+    openQRPairModal();
   });
+
+  document.getElementById('btn-close-qr-pair').addEventListener('click', () => {
+    stopPairPolling();
+    appState.activePairCode = null;
+    document.getElementById('qr-pair-backdrop').classList.add('hidden');
+  });
+  document.getElementById('btn-qr-cancel').addEventListener('click', () => {
+    stopPairPolling();
+    appState.activePairCode = null;
+    document.getElementById('qr-pair-backdrop').classList.add('hidden');
+  });
+  document.getElementById('btn-qr-refresh-code').addEventListener('click', startFreshQRPairSession);
 
   // Guest quick shop → goes automatically to Screen 2
   document.getElementById('btn-guest-start').addEventListener('click', () => {
@@ -382,6 +487,9 @@ function enterScanningScreen() {
 }
 
 function returnToEntryScreen() {
+  stopPairPolling();
+  appState.activePairCode = null;
+  appState.lastPairSyncedAt = 0;
   stopVoiceInput();
   stopWebcam();
   closeAllModals();
@@ -2192,9 +2300,13 @@ function initModals() {
   });
 
   // Backdrop click / Escape closes active modal
-  ['profile-modal-backdrop', 'product-modal-backdrop', 'alternatives-modal-backdrop', 'scanner-modal-backdrop', 'ai-settings-backdrop'].forEach((id) => {
+  ['profile-modal-backdrop', 'product-modal-backdrop', 'alternatives-modal-backdrop', 'scanner-modal-backdrop', 'ai-settings-backdrop', 'qr-pair-backdrop'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (e) => {
       if (e.target.id === id) {
+        if (id === 'qr-pair-backdrop') {
+          stopPairPolling();
+          appState.activePairCode = null;
+        }
         stopScannerTimer();
         closeAllModals();
       }
@@ -2203,6 +2315,10 @@ function initModals() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!document.getElementById('qr-pair-backdrop').classList.contains('hidden')) {
+        stopPairPolling();
+        appState.activePairCode = null;
+      }
       stopScannerTimer();
       closeAllModals();
     }
@@ -2215,6 +2331,7 @@ function closeAllModals() {
   document.getElementById('alternatives-modal-backdrop').classList.add('hidden');
   document.getElementById('scanner-modal-backdrop').classList.add('hidden');
   document.getElementById('ai-settings-backdrop').classList.add('hidden');
+  document.getElementById('qr-pair-backdrop').classList.add('hidden');
 }
 
 // --- Profile Details Pop-up ---
