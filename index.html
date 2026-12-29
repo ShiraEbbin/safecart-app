@@ -231,17 +231,6 @@
               <ul class="shopping-list-items" id="shopping-list-items">
                 <!-- Populated dynamically -->
               </ul>
-
-              <form class="add-item-form" id="add-item-form">
-                <input
-                  type="text"
-                  id="add-item-input"
-                  class="mini-input"
-                  placeholder="הוסף פריט (למשל: דפי לזניה)..."
-                  autocomplete="off"
-                />
-                <button type="submit" class="mini-add-btn" aria-label="הוסף לרשימה">+</button>
-              </form>
             </div>
           </section>
 
@@ -493,10 +482,10 @@
               <div class="guidance-text" id="pm-guidance-text">בדקו את הרכיבים ואת אזהרות האלרגנים על האריזה לפני שמכניסים לסל.</div>
             </div>
 
-            <!-- Price + List Toggle Row -->
+            <!-- Price + Synced List Status Row -->
             <div class="popup-price-row">
               <span class="popup-price" id="pm-price">₪14.90</span>
-              <button type="button" class="btn-list-toggle" id="btn-pm-toggle-list">+ הוסף לרשימה</button>
+              <span class="in-list-badge hidden" id="pm-in-list-badge">✓ ברשימת הקניות</span>
             </div>
 
             <!-- Action CTA: Yellow ("קרב לסורק לבדיקת הרכיבים") or Red ("הצג חלופות בטוחות על המדף") -->

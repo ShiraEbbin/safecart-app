@@ -2369,21 +2369,14 @@ button, input {
   color: var(--ink-primary);
 }
 
-.btn-list-toggle {
-  padding: 7px 13px;
+.in-list-badge {
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--border-strong);
-  background: var(--bg-canvas);
-  color: var(--ink-primary);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.btn-list-toggle.in-list {
-  border-color: var(--green-main);
+  border: 1.5px solid var(--green-main);
   background: var(--green-bg);
   color: var(--green-dark);
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .popup-cta {

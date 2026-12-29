@@ -275,16 +275,6 @@ function initScanScreenControls() {
     updateShoppingListCollapseUI();
   });
 
-  // Add item to Shopping List (+ triggers contextual AI pairing notification!)
-  document.getElementById('add-item-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = document.getElementById('add-item-input');
-    const name = input.value.trim();
-    if (!name) return;
-    addItemToShoppingList(name);
-    input.value = '';
-  });
-
   // AI Question Chat Form + Microphone Voice Input
   document.getElementById('ai-chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1069,7 +1059,7 @@ function renderShoppingList() {
 
   ul.innerHTML = '';
   if (appState.shoppingList.length === 0) {
-    ul.innerHTML = `<li style="font-size:12px;color:#8C857D;text-align:center;padding:8px;">הרשימה ריקה — הוסיפו מוצרים למטה</li>`;
+    ul.innerHTML = `<li style="font-size:12px;color:#8C857D;text-align:center;padding:8px;">אין פריטים ברשימת הקניות</li>`;
     return;
   }
 
@@ -1104,43 +1094,6 @@ function renderShoppingList() {
 
     ul.appendChild(li);
   });
-}
-
-function addItemToShoppingList(name, explicitProductId = null) {
-  // Auto-match against shelf products if possible
-  let matchedPid = explicitProductId;
-  if (!matchedPid) {
-    const lower = name.toLowerCase();
-    for (const prod of Object.values(PRODUCTS_CATALOG)) {
-      if (lower.includes(prod.name.toLowerCase()) || lower.includes(prod.hebrewName.toLowerCase())) {
-        matchedPid = prod.id;
-        break;
-      }
-    }
-  }
-
-  const alreadyExists = appState.shoppingList.some(
-    (item) => item.name.toLowerCase() === name.toLowerCase() && !item.checked
-  );
-  if (alreadyExists) {
-    showToast(`"${name}" כבר נמצא ברשימת הקניות`);
-    return;
-  }
-
-  appState.shoppingList.unshift({
-    id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    name,
-    productId: matchedPid,
-    category: matchedPid ? 'מעבר 4' : 'כללי',
-    checked: false,
-  });
-
-  renderShoppingList();
-  renderARFrames();
-  showToast(`"${name}" נוסף לרשימת הקניות ✓`);
-
-  // Check contextual AI pairing rules (e.g., Lasagna sheets -> Tomato Sauce!)
-  checkAIPairingTrigger(name);
 }
 
 // ============================================================================
@@ -1213,20 +1166,11 @@ function renderAIRecommendations() {
         <button type="button" class="ai-rec-dismiss" aria-label="סגור המלצה">✕</button>
       </div>
       <div class="ai-rec-text">${rec.text}</div>
-      <div class="ai-rec-actions">
-        <button type="button" class="btn-rec-add">+ הוסף לרשימה</button>
-        ${rec.productId ? '<button type="button" class="btn-rec-inspect">הצג על המדף</button>' : ''}
-      </div>
+      ${rec.productId ? '<div class="ai-rec-actions"><button type="button" class="btn-rec-inspect" style="flex:1;">הצג על המדף</button></div>' : ''}
     `;
 
     card.querySelector('.ai-rec-dismiss').addEventListener('click', () => {
       appState.aiRecommendations = appState.aiRecommendations.filter((r) => r.id !== rec.id);
-      renderAIRecommendations();
-    });
-
-    card.querySelector('.btn-rec-add').addEventListener('click', () => {
-      appState.aiRecommendations = appState.aiRecommendations.filter((r) => r.id !== rec.id);
-      addItemToShoppingList(rec.suggestionName, rec.productId || null);
       renderAIRecommendations();
     });
 
@@ -1517,22 +1461,6 @@ function initModals() {
 
   // Product Details Modal
   document.getElementById('btn-close-product').addEventListener('click', closeAllModals);
-  document.getElementById('btn-pm-toggle-list').addEventListener('click', () => {
-    const pid = appState.activeProductId;
-    if (!pid) return;
-    const prod = PRODUCTS_CATALOG[pid];
-    if (isProductOnShoppingList(pid)) {
-      appState.shoppingList = appState.shoppingList.filter(
-        (item) => item.productId !== pid && item.name.toLowerCase() !== prod.name.toLowerCase()
-      );
-      showToast(`${prod.name} הוסר מרשימת הקניות`);
-    } else {
-      addItemToShoppingList(prod.name, pid);
-    }
-    renderShoppingList();
-    renderARFrames();
-    updateProductModalListBtn(pid);
-  });
 
   // Safe Alternatives Modal
   document.getElementById('btn-alt-back').addEventListener('click', () => {
@@ -1696,7 +1624,8 @@ function openProductModal(productId) {
   }
 
   document.getElementById('pm-price').textContent = `₪${product.price.toFixed(2)}`;
-  updateProductModalListBtn(productId);
+  const inListBadge = document.getElementById('pm-in-list-badge');
+  if (inListBadge) inListBadge.classList.toggle('hidden', !isProductOnShoppingList(productId));
 
   // Action Button per Product Specification
   const ctaBtn = document.getElementById('btn-pm-action');
@@ -1718,13 +1647,6 @@ function openProductModal(productId) {
   drawProductCropToCanvas(document.getElementById('pm-crop-canvas'), product);
 
   document.getElementById('product-modal-backdrop').classList.remove('hidden');
-}
-
-function updateProductModalListBtn(productId) {
-  const btn = document.getElementById('btn-pm-toggle-list');
-  const inList = isProductOnShoppingList(productId);
-  btn.classList.toggle('in-list', inList);
-  btn.textContent = inList ? '✓ ברשימת הקניות' : '+ הוסף לרשימה';
 }
 
 // --- Safe Alternatives Pop-up (Red -> Screen 5 replacement) ---
@@ -1782,7 +1704,6 @@ function openSafeAlternativesModal(sourceProductId) {
         </div>
         <div class="alt-item-actions">
           <button type="button" class="btn-primary small" style="flex:1;" data-action="locate">אתר על המדף</button>
-          <button type="button" class="btn-outline-teal small" data-action="add">+ הוסף לרשימה</button>
         </div>
       `;
 
@@ -1791,9 +1712,6 @@ function openSafeAlternativesModal(sourceProductId) {
       card.querySelector('[data-action="locate"]').addEventListener('click', () => {
         closeAllModals();
         highlightProductOnShelf(altId);
-      });
-      card.querySelector('[data-action="add"]').addEventListener('click', () => {
-        addItemToShoppingList(alt.name, altId);
       });
 
       grid.appendChild(card);
