@@ -54,17 +54,17 @@ Return ONLY valid JSON matching this exact schema (no markdown fences):
   ]
 }
 
-When productId is "custom_live", set customProduct to:
+When productId is "custom_live", ALL text fields MUST be written strictly in natural Hebrew (no English descriptions!), with this exact structure:
 {
-  "name": "Product Brand & Name",
+  "name": "שם המוצר והמותג בעברית בלבד",
   "hebrewName": "שם המוצר בעברית",
-  "subtitle": "תיאור קצר בעברית",
-  "ingredientsSummary": "רכיבים שנצפו או משוערים בעברית",
-  "allergenDetails": "אלרגנים מזוהים בעברית אם יש",
+  "subtitle": "תיאור קצר של המוצר בעברית בלבד",
+  "ingredientsSummary": "רכיבים שנצפו או משוערים בעברית בלבד",
+  "allergenDetails": "אלרגנים מזוהים בעברית בלבד אם יש",
   "allergens": { "gluten": false, "nuts": false, "lactose": false, "honey": false, "animal": false },
   "uncertain": true,
   "price": 12.90,
-  "nutritionLine": "ערכים משוערים או נצפים מהתווית"
+  "nutritionLine": "ערכים תזונתיים משוערים או נצפים בעברית בלבד"
 }`;
 }
 

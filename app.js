@@ -1131,15 +1131,17 @@ function separateTwoBoxes(boxA, boxB, gutter = 10) {
   }
 }
 
-// Enforce ZERO overlap across all category group boxes AND clip/separate their clickable sub-items cleanly
+// Enforce ZERO overlap across all visible (known-database) category group boxes AND clip/separate hitboxes cleanly
 function resolveGroupBoxOverlaps(groups) {
   if (!Array.isArray(groups) || groups.length === 0) return groups;
 
-  // Run 2 relaxation passes across distinct category groups
+  const boxedGroups = groups.filter((g) => !g.isUnknownGroup);
+
+  // Run 2 relaxation passes across distinct visible category groups
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < groups.length; i++) {
-      for (let j = i + 1; j < groups.length; j++) {
-        separateTwoBoxes(groups[i].box, groups[j].box, 12);
+    for (let i = 0; i < boxedGroups.length; i++) {
+      for (let j = i + 1; j < boxedGroups.length; j++) {
+        separateTwoBoxes(boxedGroups[i].box, boxedGroups[j].box, 12);
       }
     }
   }
@@ -1168,20 +1170,25 @@ function resolveGroupBoxOverlaps(groups) {
  * (with compatible dietary status) into ONE unified visual bounding rectangle, while
  * preserving every individual product's sub-box so each product remains separately clickable
  * and guaranteeing ZERO overlapping rectangles!
+ * Unknown (non-database) products remain clickable without a visible box.
  */
 function mergeSameCategoryDetections(detections) {
   const cleanDetections = deduplicateDetections(detections);
   const groups = new Map();
 
-  cleanDetections.forEach((det) => {
+  cleanDetections.forEach((det, idx) => {
+    const prod = PRODUCTS_CATALOG[det.productId];
+    const isUnknown = Boolean(prod?.alwaysUncertainUntilScanned);
     const ev = evaluateProductStatus(det.productId, appState.activeProfile, appState.scannedOverrides);
     const cat = (det.category || getProductCategory(det.productId) || det.productId).toLowerCase();
-    const groupKey = `${cat}::${ev.status}`;
+    // Keep unknown products separate & unboxed (clickable only); merge known same-category items into one box
+    const groupKey = isUnknown ? `unknown::${det.productId}::${idx}` : `${cat}::${ev.status}`;
 
     if (!groups.has(groupKey)) {
       groups.set(groupKey, {
         productId: det.productId,
         category: cat,
+        isUnknownGroup: isUnknown,
         confidence: det.confidence || 0.9,
         box: [...det.box],
         items: [{ productId: det.productId, box: [...det.box], confidence: det.confidence || 0.9 }],
@@ -1257,9 +1264,9 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
           isRealCameraProduct: true,
           alwaysUncertainUntilScanned: true,
           imageUrl: `data:image/jpeg;base64,${imageBase64}`,
-          name: cp.name || 'מוצר לא מוכר במסד',
+          name: cp.hebrewName || cp.name || 'מוצר לא מוכר במסד',
           hebrewName: cp.hebrewName || cp.name || 'מוצר לא מוכר במסד',
-          subtitle: cp.subtitle || 'המוצר אינו קיים במסד הנתונים',
+          subtitle: cp.subtitle || 'מוצר שאינו מופיע במסד הנתונים',
           aisleText: 'זוהה במצלמה · לא קיים במסד',
           shelfLocation: 'מול המצלמה החיה',
           shelfLocationDetail: 'מוצר שאינו מופיע במסד הנתונים',
@@ -1343,47 +1350,50 @@ function renderLiveCameraARBoxes() {
     if (!primaryProd) return;
     const ev = evaluateProductStatus(group.productId, appState.activeProfile, appState.scannedOverrides);
     const outer = toBoxRect(group.box);
-
-    // 1. Render ONE unified visual category rectangle around all matching items
-    const frameEl = document.createElement('div');
-    frameEl.className = `live-ar-box status-${ev.status}`;
-    frameEl.dataset.groupIdx = String(gIdx);
-    frameEl.style.top = `${outer.topPct}%`;
-    frameEl.style.left = `${outer.leftPct}%`;
-    frameEl.style.width = `${outer.widthPct}%`;
-    frameEl.style.height = `${outer.heightPct}%`;
-    frameEl.addEventListener('click', () => openProductModal(group.productId));
-
     const items = Array.isArray(group.items) && group.items.length > 0
       ? group.items
       : [{ productId: group.productId, box: group.box }];
 
-    const anyOnList = items.some((it) => isProductOnShoppingList(it.productId));
-    if (anyOnList) {
-      const badge = document.createElement('span');
-      badge.className = 'list-flash-badge';
-      badge.innerHTML = `
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2">
-          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
-          <rect x="9" y="3" width="6" height="4" rx="1" />
-          <path d="M9 12h6M9 16h4" />
-        </svg>`;
-      frameEl.appendChild(badge);
+    const isUnboxedUnknown = Boolean(group.isUnknownGroup && !appState.scannedOverrides[group.productId]);
+
+    // 1. Render ONE unified visual category rectangle for known database products (unknown products stay unboxed, clickable only!)
+    if (!isUnboxedUnknown) {
+      const frameEl = document.createElement('div');
+      frameEl.className = `live-ar-box status-${ev.status}`;
+      frameEl.dataset.groupIdx = String(gIdx);
+      frameEl.style.top = `${outer.topPct}%`;
+      frameEl.style.left = `${outer.leftPct}%`;
+      frameEl.style.width = `${outer.widthPct}%`;
+      frameEl.style.height = `${outer.heightPct}%`;
+      frameEl.addEventListener('click', () => openProductModal(group.productId));
+
+      const anyOnList = items.some((it) => isProductOnShoppingList(it.productId));
+      if (anyOnList) {
+        const badge = document.createElement('span');
+        badge.className = 'list-flash-badge';
+        badge.innerHTML = `
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+            <rect x="9" y="3" width="6" height="4" rx="1" />
+            <path d="M9 12h6M9 16h4" />
+          </svg>`;
+        frameEl.appendChild(badge);
+      }
+
+      layer.appendChild(frameEl);
     }
 
-    layer.appendChild(frameEl);
-
-    // 2. Render an individual invisible clickable hit-zone for EACH separate product inside the rectangle!
+    // 2. Render an individual invisible clickable hit-zone for EACH separate product (both boxed known & unboxed unknown!)
     items.forEach((item, iIdx) => {
       const prod = PRODUCTS_CATALOG[item.productId];
       if (!prod) return;
       const sub = toBoxRect(item.box);
       const hitEl = document.createElement('button');
       hitEl.type = 'button';
-      hitEl.className = 'live-ar-hitbox';
+      hitEl.className = `live-ar-hitbox${isUnboxedUnknown ? ' unknown-hitbox' : ''}`;
       hitEl.dataset.groupIdx = String(gIdx);
       hitEl.dataset.itemIdx = String(iIdx);
-      hitEl.setAttribute('aria-label', prod.name);
+      hitEl.setAttribute('aria-label', prod.hebrewName || prod.name);
       hitEl.style.top = `${sub.topPct}%`;
       hitEl.style.left = `${sub.leftPct}%`;
       hitEl.style.width = `${sub.widthPct}%`;

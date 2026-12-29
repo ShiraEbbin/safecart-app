@@ -1495,6 +1495,15 @@ button, input {
   background: rgba(255, 255, 255, 0.14);
 }
 
+/* Unknown products are clickable without a visible box (sit beneath known product boxes) */
+.live-ar-hitbox.unknown-hitbox {
+  z-index: 5;
+}
+
+.live-ar-hitbox.unknown-hitbox:hover {
+  background: rgba(250, 204, 21, 0.1);
+}
+
 .live-ar-box.status-green {
   border-color: var(--green-main);
   background: rgba(34, 197, 94, 0.18);
