@@ -861,7 +861,19 @@ function evaluateProductStatus(productId, profile, scannedOverrides = {}) {
     : product.ingredientsSummary + ' ' + (product.allergenDetails || '')
   ).toLowerCase();
 
-  // Check if still uncertain (yellow) before scanning
+  // Check if unknown/non-database product or still uncertain (yellow) before scanning
+  if (!isScanned && product.alwaysUncertainUntilScanned) {
+    const targetName = profile.members && profile.members.length > 0
+      ? profile.members[0].name
+      : 'פרופיל שלך';
+    return {
+      status: 'yellow',
+      headline: `לא ידוע אם מתאים ל${targetName}`,
+      detail: product.uncertainReason || 'המוצר אינו מופיע במסד הנתונים — מומלץ לסרוק את רשימת הרכיבים.',
+      triggeredRestrictions: [],
+    };
+  }
+
   if (!isScanned && product.uncertainFor && product.uncertainFor.length > 0) {
     const relevantUncertain = product.uncertainFor.some((r) => restrictions.includes(r));
     if (relevantUncertain) {
