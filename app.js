@@ -4,12 +4,37 @@
 const DEFAULT_AI_PROXY_URL = 'https://safecart-app.vercel.app/api/chat';
 const DEFAULT_VISION_PROXY_URL = 'https://safecart-app.vercel.app/api/scan';
 
+// Sync profile, restrictions, shopping list, cart & lane from companion mobile app URL parameters
+(function syncFromCompanionUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const user = params.get('user');
+  const restrictions = (params.get('restrictions') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const items = (params.get('items') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const cart = params.get('cart');
+  const lane = params.get('lane');
+
+  if (!user && !restrictions.length && !items.length && !cart && !lane) return;
+
+  window.SafeCartCompanionSync = { user, restrictions, items, cart, lane };
+  try {
+    localStorage.setItem('safecart_companion_sync', JSON.stringify(window.SafeCartCompanionSync));
+  } catch (_) {}
+})();
+
 const appState = {
   currentScreen: 'entry', // 'entry' | 'scan'
   selectedAccountId: 'shira_yonatan',
   guestRestrictions: ['gluten_free'],
   guestCustomRestrictions: [],
   activeProfile: null,
+  companionCart: null,
+  companionLane: null,
   shoppingList: [],
   shoppingListCollapsed: false,
   cameraMode: 'webcam', // 'webcam' | 'shelf' (tries real webcam first, falls back to Figma shelf)
@@ -51,7 +76,136 @@ document.addEventListener('DOMContentLoaded', () => {
   initScanScreenControls();
   initModals();
   initShelfPanning();
+  applyCompanionSyncOnLoad();
 });
+
+function parseCompanionRestrictions(rawList = []) {
+  const presetIds = new Set();
+  const customTerms = [];
+
+  const aliasMap = {
+    gluten_free: ['gluten_free', 'gluten-free', 'gluten', 'celiac', 'ללא גלוטן', 'גלוטן', 'צליאק'],
+    nut_free: ['nut_free', 'nut-free', 'nuts', 'pistachio', 'peanuts', 'ללא אגוזים', 'ללא אגוזים ופיסטוק', 'אגוזים', 'פיסטוק', 'אלרגיית פיסטוק', 'בוטנים'],
+    low_sodium: ['low_sodium', 'low-sodium', 'sodium', 'salt', 'דל נתרן', 'נתרן'],
+    high_protein: ['high_protein', 'high-protein', 'protein', 'עתיר חלבון', 'חלבון', 'חלבון גבוה'],
+    lactose_free: ['lactose_free', 'lactose-free', 'lactose', 'dairy', 'dairy_free', 'milk', 'ללא לקטוז', 'לקטוז', 'חלב'],
+    vegan: ['vegan', 'טבעוני', 'טבעונות'],
+    low_sugar: ['low_sugar', 'low-sugar', 'sugar', 'sugar_free', 'דל סוכר', 'ללא סוכר', 'סוכר'],
+  };
+
+  rawList.forEach((raw) => {
+    const norm = String(raw || '').trim().toLowerCase();
+    if (!norm) return;
+    let matchedId = null;
+    for (const [id, aliases] of Object.entries(aliasMap)) {
+      if (aliases.some((a) => norm === a || norm.includes(a))) {
+        matchedId = id;
+        break;
+      }
+    }
+    if (matchedId) {
+      presetIds.add(matchedId);
+    } else if (!customTerms.includes(raw.trim())) {
+      customTerms.push(raw.trim());
+    }
+  });
+
+  return { restrictions: Array.from(presetIds), customRestrictions: customTerms };
+}
+
+function matchProductIdByName(itemName) {
+  const lower = String(itemName || '').trim().toLowerCase();
+  if (!lower) return null;
+  for (const prod of Object.values(PRODUCTS_CATALOG)) {
+    if (
+      prod.id.toLowerCase() === lower ||
+      prod.name.toLowerCase().includes(lower) ||
+      lower.includes(prod.name.toLowerCase()) ||
+      (prod.hebrewName && (prod.hebrewName.toLowerCase().includes(lower) || lower.includes(prod.hebrewName.toLowerCase())))
+    ) {
+      return prod.id;
+    }
+  }
+  return null;
+}
+
+function applyCompanionSyncOnLoad() {
+  const sync = window.SafeCartCompanionSync;
+  if (!sync) return;
+
+  if (sync.cart) {
+    appState.companionCart = sync.cart;
+    const cartBadge = document.querySelector('.cart-badge');
+    if (cartBadge) {
+      cartBadge.textContent = /^\d+$/.test(sync.cart) ? `עגלה ${sync.cart}` : sync.cart;
+    }
+  }
+
+  if (sync.lane) {
+    appState.companionLane = sync.lane;
+  }
+
+  const { restrictions, customRestrictions } = parseCompanionRestrictions(sync.restrictions || []);
+  const displayName = sync.user || 'משתמש מסונכרן';
+  const summaryParts = [
+    ...restrictions.map((id) => RESTRICTION_CATALOG.find((r) => r.id === id)?.short || id),
+    ...customRestrictions.map((c) => `ללא ${c}`),
+  ];
+
+  appState.activeProfile = {
+    id: 'companion_synced',
+    isGuest: false,
+    displayName,
+    subtitle: 'מסונכרן מהאפליקציה הניידת',
+    members: [
+      {
+        id: 'companion_user',
+        name: displayName,
+        initial: displayName.trim().charAt(0) || 'מ',
+        color: '#2F7D6E',
+        summary: summaryParts.length ? summaryParts.join(' · ') : 'ללא מגבלות מוגדרות',
+        restrictions: [...restrictions],
+      },
+    ],
+    restrictions,
+    customRestrictions,
+  };
+
+  if (sync.items && sync.items.length > 0) {
+    appState.shoppingList = sync.items.map((name, idx) => ({
+      id: `sync_${idx}_${Date.now()}`,
+      name,
+      productId: matchProductIdByName(name),
+      category: 'מסונכרן',
+      checked: false,
+    }));
+  } else {
+    appState.shoppingList = [];
+  }
+
+  enterScanningScreen();
+
+  // If companion URL specified a lane matching bay2 or bay3, scroll the demo panorama there cleanly
+  if (sync.lane) {
+    const laneLower = sync.lane.toLowerCase();
+    let targetBay = null;
+    if (laneLower.includes('2') || laneLower.includes('פסטה') || laneLower.includes('pasta')) targetBay = 'bay2';
+    else if (laneLower.includes('3') || laneLower.includes('חטיפים') || laneLower.includes('משקאות') || laneLower.includes('snacks')) targetBay = 'bay3';
+    if (targetBay) {
+      const bay = AISLE_SECTIONS.find((s) => s.id === targetBay);
+      const viewport = document.getElementById('shelf-pan-viewport');
+      const canvas = document.getElementById('shelf-canvas');
+      if (bay && viewport && canvas) {
+        setTimeout(() => {
+          viewport.scrollLeft = (bay.xStart / SHELF_VIEWPORT_REF.width) * canvas.scrollWidth;
+          updatePanoramicHUD();
+        }, 120);
+      }
+    }
+  }
+
+  showToast(`הפרופיל של ${displayName} סונכרן מהאפליקציה הניידת ✓`);
+}
 
 function initEntryScreen() {
   // Demo account selection chips
@@ -428,7 +582,10 @@ function updateTopBarProfile() {
   const p = appState.activeProfile;
   if (!p) return;
   const bay = AISLE_SECTIONS.find((s) => s.id === appState.currentBayId) || AISLE_SECTIONS[0];
-  document.getElementById('scan-profile-label').textContent = `${bay.aisleTitle} · ${p.displayName}`;
+  const lanePrefix = appState.companionLane
+    ? (/^\d+$/.test(appState.companionLane) ? `מעבר ${appState.companionLane}` : appState.companionLane)
+    : bay.aisleTitle;
+  document.getElementById('scan-profile-label').textContent = `${lanePrefix} · ${p.displayName}`;
   const totalRestrictions = (p.restrictions?.length || 0) + (p.customRestrictions?.length || 0);
   const badge = document.getElementById('profile-count-badge');
   badge.textContent = String(totalRestrictions);
