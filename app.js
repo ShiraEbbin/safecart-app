@@ -692,7 +692,8 @@ function getProductCategory(productId) {
 
 /**
  * Merge multiple live camera detections that belong to the same product or same category
- * (with compatible dietary status) into ONE unified bounding rectangle.
+ * (with compatible dietary status) into ONE unified visual bounding rectangle, while
+ * preserving every individual product's sub-box so each product remains separately clickable!
  */
 function mergeSameCategoryDetections(detections) {
   const groups = new Map();
@@ -700,7 +701,6 @@ function mergeSameCategoryDetections(detections) {
   detections.forEach((det) => {
     const ev = evaluateProductStatus(det.productId, appState.activeProfile, appState.scannedOverrides);
     const cat = (det.category || getProductCategory(det.productId) || det.productId).toLowerCase();
-    // Merge items in the same category that share the same safety status into ONE rectangle
     const groupKey = `${cat}::${ev.status}`;
 
     if (!groups.has(groupKey)) {
@@ -709,7 +709,7 @@ function mergeSameCategoryDetections(detections) {
         category: cat,
         confidence: det.confidence || 0.9,
         box: [...det.box],
-        productIds: [det.productId],
+        items: [{ productId: det.productId, box: [...det.box], confidence: det.confidence || 0.9 }],
       });
     } else {
       const existing = groups.get(groupKey);
@@ -723,9 +723,7 @@ function mergeSameCategoryDetections(detections) {
         existing.confidence = det.confidence;
         existing.productId = det.productId;
       }
-      if (!existing.productIds.includes(det.productId)) {
-        existing.productIds.push(det.productId);
-      }
+      existing.items.push({ productId: det.productId, box: [...det.box], confidence: det.confidence || 0.9 });
     }
   });
 
@@ -846,28 +844,35 @@ function renderLiveCameraARBoxes() {
   layer.innerHTML = '';
   if (!appState.activeProfile || !appState.liveDetections.length) return;
 
-  appState.liveDetections.forEach((det) => {
-    const prod = PRODUCTS_CATALOG[det.productId];
-    if (!prod) return;
-    const ev = evaluateProductStatus(det.productId, appState.activeProfile, appState.scannedOverrides);
-    const onList = isProductOnShoppingList(det.productId);
-    const [ymin, xmin, ymax, xmax] = det.box;
+  const toBoxRect = (box) => {
+    const [ymin, xmin, ymax, xmax] = box;
+    const topPct = Math.max(2, Math.min(88, ymin / 10));
+    const leftPct = Math.max(2, Math.min(88, xmin / 10));
+    const heightPct = Math.max(10, Math.min(96 - topPct, (ymax - ymin) / 10));
+    const widthPct = Math.max(10, Math.min(96 - leftPct, (xmax - xmin) / 10));
+    return { topPct, leftPct, widthPct, heightPct };
+  };
 
-    const topPct = Math.max(4, Math.min(85, ymin / 10));
-    const leftPct = Math.max(4, Math.min(85, xmin / 10));
-    const heightPct = Math.max(14, Math.min(92 - topPct, (ymax - ymin) / 10));
-    const widthPct = Math.max(16, Math.min(92 - leftPct, (xmax - xmin) / 10));
+  appState.liveDetections.forEach((group) => {
+    const primaryProd = PRODUCTS_CATALOG[group.productId];
+    if (!primaryProd) return;
+    const ev = evaluateProductStatus(group.productId, appState.activeProfile, appState.scannedOverrides);
+    const outer = toBoxRect(group.box);
 
-    const boxEl = document.createElement('button');
-    boxEl.type = 'button';
-    boxEl.className = `live-ar-box status-${ev.status}`;
-    boxEl.setAttribute('aria-label', `${prod.name} — ${ev.headline}`);
-    boxEl.style.top = `${topPct}%`;
-    boxEl.style.left = `${leftPct}%`;
-    boxEl.style.width = `${widthPct}%`;
-    boxEl.style.height = `${heightPct}%`;
+    // 1. Render ONE unified visual category rectangle around all matching items
+    const frameEl = document.createElement('div');
+    frameEl.className = `live-ar-box status-${ev.status}`;
+    frameEl.style.top = `${outer.topPct}%`;
+    frameEl.style.left = `${outer.leftPct}%`;
+    frameEl.style.width = `${outer.widthPct}%`;
+    frameEl.style.height = `${outer.heightPct}%`;
+    frameEl.addEventListener('click', () => openProductModal(group.productId));
 
-    const anyOnList = (det.productIds || [det.productId]).some((id) => isProductOnShoppingList(id));
+    const items = Array.isArray(group.items) && group.items.length > 0
+      ? group.items
+      : [{ productId: group.productId, box: group.box }];
+
+    const anyOnList = items.some((it) => isProductOnShoppingList(it.productId));
     if (anyOnList) {
       const badge = document.createElement('span');
       badge.className = 'list-flash-badge';
@@ -877,11 +882,30 @@ function renderLiveCameraARBoxes() {
           <rect x="9" y="3" width="6" height="4" rx="1" />
           <path d="M9 12h6M9 16h4" />
         </svg>`;
-      boxEl.appendChild(badge);
+      frameEl.appendChild(badge);
     }
 
-    boxEl.addEventListener('click', () => openProductModal(det.productId));
-    layer.appendChild(boxEl);
+    layer.appendChild(frameEl);
+
+    // 2. Render an individual invisible clickable hit-zone for EACH separate product inside the rectangle!
+    items.forEach((item) => {
+      const prod = PRODUCTS_CATALOG[item.productId];
+      if (!prod) return;
+      const sub = toBoxRect(item.box);
+      const hitEl = document.createElement('button');
+      hitEl.type = 'button';
+      hitEl.className = 'live-ar-hitbox';
+      hitEl.setAttribute('aria-label', prod.name);
+      hitEl.style.top = `${sub.topPct}%`;
+      hitEl.style.left = `${sub.leftPct}%`;
+      hitEl.style.width = `${sub.widthPct}%`;
+      hitEl.style.height = `${sub.heightPct}%`;
+      hitEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openProductModal(item.productId);
+      });
+      layer.appendChild(hitEl);
+    });
   });
 }
 

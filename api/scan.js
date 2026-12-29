@@ -36,8 +36,8 @@ ${catalogLines}
 
 Instructions:
 1. Check if ANY product in the image matches one of the Priority Known Product Database IDs above (even partially visible, tilted, or showing the back label!).
-2. GROUPING RULE (IMPORTANT): If multiple items of the SAME product or SAME category appear together (e.g., two or more boxes/bags of pasta, multiple soup packets, multiple cereal boxes of the same type), return ONE SINGLE merged bounding box encompassing all of those matching items together—do NOT return separate boxes for each individual package!
-3. For each detected product group, return its normalized bounding box [ymin, xmin, ymax, xmax] where each integer is from 0 to 1000 (0 = top/left edge, 1000 = bottom/right edge) and include its "category" string (e.g., "pasta", "soup", "croutons", "cereal", "sauce", "snacks", "dairy", "drinks").
+2. INDIVIDUAL DETECTION RULE (IMPORTANT): Return a SEPARATE entry with its own tight normalized bounding box [ymin, xmin, ymax, xmax] (integers 0..1000) for EACH distinct product visible (for example, if both "rami_levy_penne" AND "rami_levy_lasagna" are next to each other, return BOTH entries with their own individual boxes and both with "category": "pasta"). The client app will automatically draw ONE merged visual frame per category while keeping each individual product separately clickable!
+3. Always include a consistent "category" string for every detection (e.g., "pasta", "soup", "croutons", "cereal", "sauce", "snacks", "dairy", "drinks").
 4. If you see a real packaged food/grocery product that is NOT in the database above, return it with "productId": "custom_live" and include "customProduct" with Hebrew fields read directly from the package.
 5. If no grocery/food product is clearly visible (e.g., empty table, ceiling, wall, person's face only), return {"detections": []}.
 
