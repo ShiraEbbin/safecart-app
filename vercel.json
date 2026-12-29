@@ -3,6 +3,9 @@
   "functions": {
     "api/chat.js": {
       "maxDuration": 30
+    },
+    "api/scan.js": {
+      "maxDuration": 30
     }
   }
 }

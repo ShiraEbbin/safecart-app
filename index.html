@@ -319,20 +319,29 @@
           <!-- Live Webcam Video Layer (active when webcam works & mode=webcam) -->
           <div class="webcam-layer" id="webcam-layer">
             <video id="webcam-video" autoplay playsinline webkit-playsinline muted></video>
+            <!-- Real-time Gemini Vision AR Bounding Boxes drawn over physical products -->
+            <div class="webcam-boxes-layer" id="webcam-boxes-layer"></div>
             <div class="webcam-hud-badge" id="webcam-hud-badge">
-              <span class="rec-dot"></span>
-              <span>מצלמה פעילה · זיהוי AR בזמן אמת</span>
-              <button type="button" class="flip-cam-btn" id="btn-flip-camera" title="החלף מצלמה קדמית/אחורית">🔄 החלף מצלמה</button>
+              <span class="rec-dot" id="webcam-rec-dot"></span>
+              <span id="webcam-scan-status">מצלמה פעילה · זיהוי AR בזמן אמת</span>
+              <button type="button" class="flip-cam-btn" id="btn-flip-camera" title="החלף מצלמה קדמית/אחורית">🔄 החלף</button>
             </div>
-            <!-- Live AR Overlay on top of webcam so user can still tap detected category zones -->
+            <!-- Live AR Overlay on top of webcam -->
             <div class="webcam-ar-overlay" id="webcam-ar-overlay">
-              <div class="webcam-reticle" aria-hidden="true">
+              <div class="webcam-reticle" id="webcam-reticle" aria-hidden="true">
                 <span class="corner tl"></span><span class="corner tr"></span>
                 <span class="corner bl"></span><span class="corner br"></span>
+                <div class="reticle-scan-line hidden" id="reticle-scan-line"></div>
               </div>
-              <div class="webcam-detected-strip" id="webcam-detected-strip">
-                <span class="detected-label">מוצרים מזוהים מול המצלמה — הקישו לפרטים:</span>
-                <div class="webcam-quick-cards" id="webcam-quick-cards"></div>
+              <div class="webcam-bottom-controls">
+                <div class="webcam-scan-actions">
+                  <button type="button" class="btn-scan-now" id="btn-scan-now">📷 סרוק מוצר עכשיו</button>
+                  <button type="button" class="btn-auto-scan active" id="btn-auto-scan" aria-pressed="true">✦ זיהוי אוטומטי: פעיל</button>
+                </div>
+                <div class="webcam-detected-strip" id="webcam-detected-strip">
+                  <span class="detected-label" id="webcam-detected-label">מסד מוצרים לזיהוי חי — כוונו את המצלמה למוצר או הקישו לפרטים:</span>
+                  <div class="webcam-quick-cards" id="webcam-quick-cards"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -471,10 +480,11 @@
               <div class="banner-detail" id="pm-status-detail">לפי הסריקה הנוכחית</div>
             </div>
 
-            <!-- Nutrition block (shown on Green & Red; hidden on Yellow where guidance shows instead) -->
+            <!-- Nutrition & Ingredients block (shown on Green & Red; hidden on Yellow where guidance shows instead) -->
             <div class="popup-nutrition-block" id="pm-nutrition-block">
               <div class="nutrition-label" id="pm-nutrition-label">ערכים למנה (30 גרם):</div>
               <div class="nutrition-values" id="pm-nutrition-values">115 קל׳ · 4 גרם חלבון · 3 גרם סוכר · עשיר בסיבים</div>
+              <div class="ingredients-mini-line hidden" id="pm-ingredients-line"></div>
             </div>
 
             <!-- Yellow-only Guidance block -->
