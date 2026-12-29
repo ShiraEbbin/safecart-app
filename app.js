@@ -18,8 +18,9 @@ const appState = {
   webcamAvailable: false,
   autoScanEnabled: true,
   autoScanInterval: null,
+  detectionsLocked: false,
   visionBusy: false,
-  liveDetections: [], // [{ productId, confidence, box: [ymin, xmin, ymax, xmax] }]
+  liveDetections: [], // [{ productId, category, box, items }]
   scannedOverrides: {}, // { [productId]: true } once verified via Ingredient Label Scanner
   aiRecommendations: [],
   chatMessages: [],
@@ -257,16 +258,11 @@ function initScanScreenControls() {
     activateCameraMode('webcam', { autoFallback: true });
   });
   document.getElementById('btn-scan-now').addEventListener('click', () => {
+    appState.detectionsLocked = false;
     runLiveCameraRecognition({ manual: true });
   });
-  document.getElementById('btn-auto-scan').addEventListener('click', () => {
-    appState.autoScanEnabled = !appState.autoScanEnabled;
-    updateAutoScanUI();
-    if (appState.autoScanEnabled && appState.cameraMode === 'webcam' && appState.webcamStream) {
-      startAutoScanLoop();
-    } else {
-      stopAutoScanLoop();
-    }
+  document.getElementById('btn-rescan-unlock').addEventListener('click', () => {
+    unlockAndRescanCamera();
   });
 
   // Collapsible Shopping List header toggle (collapses to single row with ▼, AI expands!)
@@ -545,14 +541,12 @@ async function activateCameraMode(mode, { autoFallback = true } = {}) {
     videoEl.srcObject = stream;
     await videoEl.play();
 
-    hintText.textContent = 'מצלמה חיה פעילה · כוונו למוצר מהמסד או לחצו "סרוק מוצר עכשיו"';
+    hintText.textContent = 'מצלמה חיה פעילה · כוונו למוצרים — המסגרות יינעלו אוטומטית לאחר הזיהוי';
     appState.liveDetections = [];
+    appState.detectionsLocked = false;
     renderLiveCameraARBoxes();
-    renderWebcamDetectedStrip();
-    updateAutoScanUI();
-    if (appState.autoScanEnabled) {
-      startAutoScanLoop();
-    }
+    updateCameraLockUI();
+    startAutoScanLoop();
   } catch (err) {
     stopWebcam();
     appState.webcamAvailable = false;
@@ -583,7 +577,9 @@ function fallbackToFigmaShelf(message) {
 function stopWebcam() {
   stopAutoScanLoop();
   appState.liveDetections = [];
+  appState.detectionsLocked = false;
   renderLiveCameraARBoxes();
+  updateCameraLockUI();
   if (appState.webcamStream) {
     appState.webcamStream.getTracks().forEach((t) => t.stop());
     appState.webcamStream = null;
@@ -601,27 +597,43 @@ function getResolvedVisionProxyUrl() {
   return DEFAULT_VISION_PROXY_URL;
 }
 
-function updateAutoScanUI() {
-  const btn = document.getElementById('btn-auto-scan');
-  if (!btn) return;
-  btn.classList.toggle('active', appState.autoScanEnabled);
-  btn.setAttribute('aria-pressed', String(appState.autoScanEnabled));
-  btn.textContent = appState.autoScanEnabled ? '✦ זיהוי אוטומטי: פעיל' : '✦ זיהוי אוטומטי: כבוי';
+function updateCameraLockUI() {
+  const scanBtn = document.getElementById('btn-scan-now');
+  const rescanBtn = document.getElementById('btn-rescan-unlock');
+  if (!scanBtn || !rescanBtn) return;
+
+  if (appState.detectionsLocked && appState.liveDetections.length > 0) {
+    scanBtn.classList.add('hidden');
+    rescanBtn.classList.remove('hidden');
+  } else {
+    scanBtn.classList.remove('hidden');
+    rescanBtn.classList.add('hidden');
+  }
+}
+
+function unlockAndRescanCamera() {
+  appState.detectionsLocked = false;
+  appState.liveDetections = [];
+  renderLiveCameraARBoxes();
+  updateCameraLockUI();
+  const statusEl = document.getElementById('webcam-scan-status');
+  if (statusEl) statusEl.textContent = 'סורק מוצרים מול המצלמה...';
+  runLiveCameraRecognition({ manual: true });
 }
 
 function startAutoScanLoop() {
   stopAutoScanLoop();
-  // First automatic scan shortly after camera settles, then every 4 seconds
+  // Auto-scan only UNTIL products are recognized; once recognized, boxes lock in place and stop moving!
   setTimeout(() => {
-    if (appState.cameraMode === 'webcam' && appState.autoScanEnabled && !isAnyModalOpen()) {
+    if (appState.cameraMode === 'webcam' && !appState.detectionsLocked && !isAnyModalOpen()) {
       runLiveCameraRecognition({ manual: false });
     }
-  }, 1600);
+  }, 1500);
   appState.autoScanInterval = setInterval(() => {
-    if (appState.cameraMode === 'webcam' && appState.autoScanEnabled && !isAnyModalOpen()) {
+    if (appState.cameraMode === 'webcam' && !appState.detectionsLocked && !isAnyModalOpen()) {
       runLiveCameraRecognition({ manual: false });
     }
-  }, 4200);
+  }, 3800);
 }
 
 function stopAutoScanLoop() {
@@ -813,17 +825,23 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
 
     const mergedDetections = mergeSameCategoryDetections(normalized);
     appState.liveDetections = mergedDetections;
-    renderLiveCameraARBoxes();
 
     if (mergedDetections.length > 0) {
+      // Lock recognized boxes in place so they NEVER jump or move until user clicks "סרוק שוב"!
+      appState.detectionsLocked = true;
+      stopAutoScanLoop();
+      renderLiveCameraARBoxes();
+      updateCameraLockUI();
+
       const firstProd = PRODUCTS_CATALOG[mergedDetections[0].productId];
-      if (statusEl) statusEl.textContent = 'מצלמה פעילה · הקישו על המסגרת לפרטים';
+      if (statusEl) statusEl.textContent = 'מוצרים זוהו וננעלו · הקישו על מוצר לפרטים';
       // Trigger contextual AI pairing if lasagna / soup / pasta is recognized live!
       checkAIPairingTrigger(firstProd.name + ' ' + firstProd.hebrewName);
-      if (manual && mergedDetections.length === 1) {
-        openProductModal(mergedDetections[0].productId);
-      }
     } else {
+      appState.detectionsLocked = false;
+      renderLiveCameraARBoxes();
+      updateCameraLockUI();
+      startAutoScanLoop();
       if (statusEl) statusEl.textContent = 'מצלמה פעילה · כוונו למוצר לסריקה';
       if (manual) showToast('לא זוהה מוצר ברור מול המצלמה — נסו לקרב את האריזה לאור.');
     }
@@ -834,8 +852,9 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
     appState.visionBusy = false;
     if (scanBtn) {
       scanBtn.disabled = false;
-      scanBtn.textContent = '📷 סרוק מוצר עכשיו';
+      scanBtn.textContent = '📷 סרוק מוצרים עכשיו';
     }
+    updateCameraLockUI();
   }
 }
 

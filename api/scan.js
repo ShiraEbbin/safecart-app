@@ -35,11 +35,11 @@ Priority Known Product Database (match exact ID whenever you recognize one of th
 ${catalogLines}
 
 Instructions:
-1. Check if ANY product in the image matches one of the Priority Known Product Database IDs above (even partially visible, tilted, or showing the back label!).
-2. INDIVIDUAL DETECTION RULE (IMPORTANT): Return a SEPARATE entry with its own tight normalized bounding box [ymin, xmin, ymax, xmax] (integers 0..1000) for EACH distinct product visible (for example, if both "rami_levy_penne" AND "rami_levy_lasagna" are next to each other, return BOTH entries with their own individual boxes and both with "category": "pasta"). The client app will automatically draw ONE merged visual frame per category while keeping each individual product separately clickable!
-3. Always include a consistent "category" string for every detection (e.g., "pasta", "soup", "croutons", "cereal", "sauce", "snacks", "dairy", "drinks").
-4. UNKNOWN / NON-DATABASE PRODUCTS (IMPORTANT): If you see ANY packaged food, drink, or grocery product that is NOT in the Priority Known Product Database above, you MUST still detect it with its exact bounding box, set "productId": "custom_live", set "category" to its food category (e.g., "snacks", "drinks", "cereal", "pasta", "sauce", "dairy", "other"), and include "customProduct" with Hebrew fields read from the package so the app outlines it in YELLOW as uncertain.
-5. If no grocery/food product is clearly visible (e.g., empty table, ceiling, wall, person's face only), return {"detections": []}.
+1. EXHAUSTIVE DETECTION RULE (CRITICAL): Scan the ENTIRE image from left to right and top to bottom. EVERY SINGLE visible food, drink, box, bag, pouch, can, jar, bottle, carton, or grocery product on screen MUST be returned in "detections"—never leave any visible product unboxed!
+2. KNOWN DATABASE MATCH: If a product matches one of the Priority Known Product Database IDs above (front, back, side, or partially visible), return that exact "productId".
+3. UNKNOWN / NON-DATABASE PRODUCTS (MANDATORY): For EVERY OTHER visible packaged food, drink, or grocery product that does NOT match a Priority Known Product Database ID, you MUST still detect it with its exact tight bounding box, set "productId": "custom_live", set "category" to its food category (e.g., "snacks", "drinks", "cereal", "pasta", "sauce", "dairy", "other"), and include "customProduct" with Hebrew fields read from the package so the app outlines it in YELLOW.
+4. INDIVIDUAL BOXES: Return a SEPARATE entry with its own tight normalized bounding box [ymin, xmin, ymax, xmax] (integers 0..1000) for EACH distinct product visible (for example, if both "rami_levy_penne" AND "rami_levy_lasagna" are next to each other, return BOTH entries with their own individual boxes and both with "category": "pasta"). The client app merges same-category items visually into one rectangle while keeping each item separately clickable.
+5. Only return {"detections": []} if there are genuinely zero grocery/food/drink products visible anywhere in the frame.
 
 Return ONLY valid JSON matching this exact schema (no markdown fences):
 {
@@ -133,8 +133,8 @@ module.exports = async function handler(req, res) {
             },
           ],
           generationConfig: {
-            temperature: 0.15,
-            maxOutputTokens: 700,
+            temperature: 0.1,
+            maxOutputTokens: 1200,
             responseMimeType: 'application/json',
           },
         }),
