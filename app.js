@@ -686,13 +686,11 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
   appState.visionBusy = true;
   const scanBtn = document.getElementById('btn-scan-now');
   const statusEl = document.getElementById('webcam-scan-status');
-  const laserLine = document.getElementById('reticle-scan-line');
   if (scanBtn) {
     scanBtn.disabled = true;
     scanBtn.textContent = '⏳ מזהה מוצר...';
   }
   if (statusEl) statusEl.textContent = 'סורק מוצרים מול המצלמה...';
-  if (laserLine) laserLine.classList.remove('hidden');
 
   try {
     const res = await fetch(getResolvedVisionProxyUrl(), {
@@ -779,7 +777,6 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
       scanBtn.disabled = false;
       scanBtn.textContent = '📷 סרוק מוצר עכשיו';
     }
-    if (laserLine) laserLine.classList.add('hidden');
   }
 }
 
