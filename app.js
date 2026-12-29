@@ -999,7 +999,7 @@ function updateAIEngineStatusBadge() {
   const el = document.getElementById('ai-engine-status');
   if (!el) return;
   const hasLive = Boolean(getResolvedAIProxyUrl() || getDirectGeminiKey());
-  el.textContent = hasLive ? 'Gemini 2.5 Flash · מחובר ✓' : 'סל-בטוח · מותאם לפרופיל';
+  el.textContent = hasLive ? 'Gemini AI · מחובר ✓' : 'סל-בטוח · מותאם לפרופיל';
   el.classList.toggle('live', hasLive);
 }
 
@@ -1088,14 +1088,14 @@ async function askLiveGeminiAI(historyMessages) {
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: String(m.text || '') }],
     }));
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(directKey)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(directKey)}`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: buildClientSystemPrompt(context) }] },
         contents,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 800, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0.6, maxOutputTokens: 800 },
       }),
     });
     const data = await res.json().catch(() => ({}));

@@ -75,7 +75,7 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       configured: Boolean(process.env.GEMINI_API_KEY),
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     });
   }
 
@@ -105,7 +105,7 @@ module.exports = async function handler(req, res) {
       parts: [{ text: String(m.text || '').slice(0, 1500) }],
     }));
 
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const geminiRes = await fetch(endpoint, {
@@ -119,7 +119,6 @@ module.exports = async function handler(req, res) {
         generationConfig: {
           temperature: 0.6,
           maxOutputTokens: 800,
-          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
     });
