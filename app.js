@@ -1,7 +1,7 @@
 // סל-בטוח (SafeCart AI) — Interactive Application Controller
 
-// Live Gemini 2.5 Flash Proxy Endpoint (updated automatically once Vercel proxy is deployed)
-const DEFAULT_AI_PROXY_URL = '';
+// Live Gemini 2.5 Flash Proxy Endpoint (hosted on Vercel — works for both Vercel & GitHub Pages!)
+const DEFAULT_AI_PROXY_URL = 'https://safecart-app.vercel.app/api/chat';
 
 const appState = {
   currentScreen: 'entry', // 'entry' | 'scan'
