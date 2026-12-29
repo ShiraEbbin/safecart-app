@@ -24,27 +24,29 @@ function buildVisionPrompt(knownProducts = []) {
   const catalogLines = knownProducts
     .map(
       (p) =>
-        `- ID: "${p.id}" | Name: ${p.name} (${p.hebrewName}) | Visual cues: ${p.visualCues}`
+        `- ID: "${p.id}" | Category: "${p.category || 'general'}" | Name: ${p.name} (${p.hebrewName}) | Visual cues: ${p.visualCues}`
     )
     .join('\n');
 
   return `You are a real-time supermarket AR camera product recognizer for SafeCart AI (סל-בטוח).
-Inspect the camera image carefully and detect ANY grocery/food products visible (whether showing the front of the package, back nutrition/ingredients label, or side of the box/bag/jar).
+Inspect the camera image carefully and detect grocery/food products visible (whether showing the front of the package, back nutrition/ingredients label, or side of the box/bag/jar).
 
 Priority Known Product Database (match exact ID whenever you recognize one of these products, front OR back!):
 ${catalogLines}
 
 Instructions:
 1. Check if ANY product in the image matches one of the Priority Known Product Database IDs above (even partially visible, tilted, or showing the back label!).
-2. For each detected product, return its normalized bounding box [ymin, xmin, ymax, xmax] where each integer is from 0 to 1000 (0 = top/left edge, 1000 = bottom/right edge).
-3. If you see a real packaged food/grocery product that is NOT in the database above, return it with "productId": "custom_live" and include "customProduct" with Hebrew fields read directly from the package.
-4. If no grocery/food product is clearly visible (e.g., empty table, ceiling, wall, person's face only), return {"detections": []}.
+2. GROUPING RULE (IMPORTANT): If multiple items of the SAME product or SAME category appear together (e.g., two or more boxes/bags of pasta, multiple soup packets, multiple cereal boxes of the same type), return ONE SINGLE merged bounding box encompassing all of those matching items together—do NOT return separate boxes for each individual package!
+3. For each detected product group, return its normalized bounding box [ymin, xmin, ymax, xmax] where each integer is from 0 to 1000 (0 = top/left edge, 1000 = bottom/right edge) and include its "category" string (e.g., "pasta", "soup", "croutons", "cereal", "sauce", "snacks", "dairy", "drinks").
+4. If you see a real packaged food/grocery product that is NOT in the database above, return it with "productId": "custom_live" and include "customProduct" with Hebrew fields read directly from the package.
+5. If no grocery/food product is clearly visible (e.g., empty table, ceiling, wall, person's face only), return {"detections": []}.
 
 Return ONLY valid JSON matching this exact schema (no markdown fences):
 {
   "detections": [
     {
       "productId": "<exact ID from list above OR custom_live>",
+      "category": "<category string>",
       "confidence": 0.95,
       "box": [120, 200, 880, 780],
       "customProduct": null

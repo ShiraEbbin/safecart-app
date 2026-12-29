@@ -658,6 +658,7 @@ const PRODUCTS_CATALOG = {
   // ==================== REAL SCANNED PRODUCTS DATABASE (Archive 2 Physical Packages) ====================
   knorr_soup_croutons: {
     id: 'knorr_soup_croutons',
+    category: 'soup',
     isRealCameraProduct: true,
     imageUrl: 'assets/products/knorr-soup.jpg',
     visualCues: 'Green and warm-tan twin sachet pack "Knorr קנור ישראל" "נמס בכוס" "מרק בטעם עוף עם קרוטונים" "הסדרה הכפרית" with dark-green mug graphic with red "נמס בכוס" logo, carrot and celery photo, "כ-92 קלוריות למנה", or back kraft-colored label with Knorr mug + Hebrew ingredients starting with "קרוטונים (39.5%) [קמח חיטה (מכיל גלוטן)]" and allergen box "מכיל: גלוטן (חיטה), סלרי. עלול להכיל: ביצים, סויה, שומשום".',
@@ -680,6 +681,7 @@ const PRODUCTS_CATALOG = {
   },
   rami_levy_penne: {
     id: 'rami_levy_penne',
+    category: 'pasta',
     isRealCameraProduct: true,
     imageUrl: 'assets/products/rami-levy-penne.jpg',
     visualCues: 'Clear plastic pasta bag with vertical red center stripe, white oval label "פסטה פנה" "Penne Pasta", top red header "רמי לוי שיווק השקמה — סל הקניות הזול במדינה", "פסטה מחיטת דורום מובחרת", or back clear/white label showing "פנה ריגטה", "קמח מחיטת דורום (100%) (מכיל גלוטן)", nutrition table 363 dry / 170 cooked kcal, 13.5g / 6.3g protein.',
@@ -702,6 +704,7 @@ const PRODUCTS_CATALOG = {
   },
   haddar_mandel_minis: {
     id: 'haddar_mandel_minis',
+    category: 'croutons',
     isRealCameraProduct: true,
     imageUrl: 'assets/products/haddar-mandel.jpg',
     visualCues: 'Tall clear cylindrical plastic jar with black screw-on cap, white wraparound label with vertical brown & purple strip "GLUTEN FREE / SOUP CROUTONS", red diamond "HADDAR" logo, bold purple "MANDEL MINIS", yellow square crouton pieces illustration, OU-P PARVE and GFCO Gluten Free seal, or sideways Nutrition Facts table showing 35 calories per 1 tbsp (7g), Sodium 65mg, Total Carb 5g, Sugars 0g, ברכתו שהכל.',
@@ -728,6 +731,7 @@ const PRODUCTS_CATALOG = {
   },
   rami_levy_lasagna: {
     id: 'rami_levy_lasagna',
+    category: 'pasta',
     isRealCameraProduct: true,
     imageUrl: 'assets/products/rami-levy-lasagna.jpg',
     visualCues: 'Solid red rectangular cardboard box "רמי לוי שיווק השקמה" with bold white Hebrew title "לזניה", "פסטה 100% חיטת דורום", Italian flag, baked lasagna dish with tomatoes photo, "תכולה: 500 גרם", or red side panel with white Hebrew nutrition table (356 dry / 131 cooked kcal, 11.5g / 4.2g protein, 0mg sodium) and allergen note "מכיל חיטה - גלוטן. עלול להכיל עקבות של ביצים, סויה וחרדל".',

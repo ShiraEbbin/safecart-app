@@ -669,10 +669,67 @@ function buildKnownVisionCatalog() {
     .filter(Boolean)
     .map((p) => ({
       id: p.id,
+      category: p.category || getProductCategory(p.id),
       name: p.name,
       hebrewName: p.hebrewName,
       visualCues: p.visualCues || `${p.name} (${p.hebrewName}) — ${p.subtitle}`,
     }));
+}
+
+function getProductCategory(productId) {
+  const prod = PRODUCTS_CATALOG[productId];
+  if (prod?.category) return prod.category;
+  if (['corn_flakes', 'honey_rings', 'crisp_oats', 'multigrain_cereal'].includes(productId)) return 'cereal';
+  if (['granola', 'oats'].includes(productId)) return 'oats_granola';
+  if (['rice_cakes', 'gf_pretzels', 'spelt_crackers', 'corn_crackers', 'corn_chips', 'trail_mix', 'protein_bars'].includes(productId)) return 'snacks';
+  if (['oat_cookies', 'digestives'].includes(productId)) return 'cookies';
+  if (['spaghetti', 'lasagna_sheets', 'lentil_pasta', 'quinoa_pasta', 'rami_levy_penne', 'rami_levy_lasagna'].includes(productId)) return 'pasta';
+  if (['tomato_sauce', 'basil_pesto', 'alfredo_sauce'].includes(productId)) return 'sauce';
+  if (['oat_milk', 'almond_milk', 'soy_milk', 'coconut_milk'].includes(productId)) return 'plant_milk';
+  if (['pure_tahini', 'pistachio_spread', 'peanut_butter', 'berry_jam'].includes(productId)) return 'spreads';
+  return productId;
+}
+
+/**
+ * Merge multiple live camera detections that belong to the same product or same category
+ * (with compatible dietary status) into ONE unified bounding rectangle.
+ */
+function mergeSameCategoryDetections(detections) {
+  const groups = new Map();
+
+  detections.forEach((det) => {
+    const ev = evaluateProductStatus(det.productId, appState.activeProfile, appState.scannedOverrides);
+    const cat = (det.category || getProductCategory(det.productId) || det.productId).toLowerCase();
+    // Merge items in the same category that share the same safety status into ONE rectangle
+    const groupKey = `${cat}::${ev.status}`;
+
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, {
+        productId: det.productId,
+        category: cat,
+        confidence: det.confidence || 0.9,
+        box: [...det.box],
+        productIds: [det.productId],
+      });
+    } else {
+      const existing = groups.get(groupKey);
+      existing.box = [
+        Math.min(existing.box[0], det.box[0]),
+        Math.min(existing.box[1], det.box[1]),
+        Math.max(existing.box[2], det.box[2]),
+        Math.max(existing.box[3], det.box[3]),
+      ];
+      if ((det.confidence || 0) > existing.confidence) {
+        existing.confidence = det.confidence;
+        existing.productId = det.productId;
+      }
+      if (!existing.productIds.includes(det.productId)) {
+        existing.productIds.push(det.productId);
+      }
+    }
+  });
+
+  return Array.from(groups.values());
 }
 
 async function runLiveCameraRecognition({ manual = false } = {}) {
@@ -712,6 +769,7 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
       if (det.productId && PRODUCTS_CATALOG[det.productId]) {
         normalized.push({
           productId: det.productId,
+          category: det.category || getProductCategory(det.productId),
           confidence: det.confidence || 0.9,
           box: Array.isArray(det.box) && det.box.length === 4 ? det.box : [180, 220, 820, 780],
         });
@@ -721,6 +779,7 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
         const cp = det.customProduct;
         PRODUCTS_CATALOG[dynId] = {
           id: dynId,
+          category: det.category || 'general',
           isRealCameraProduct: true,
           imageUrl: `data:image/jpeg;base64,${imageBase64}`,
           name: cp.name || 'מוצר שזוהה במצלמה',
@@ -746,30 +805,31 @@ async function runLiveCameraRecognition({ manual = false } = {}) {
         };
         normalized.push({
           productId: dynId,
+          category: det.category || 'general',
           confidence: det.confidence || 0.85,
           box: Array.isArray(det.box) && det.box.length === 4 ? det.box : [180, 220, 820, 780],
         });
       }
     });
 
-    appState.liveDetections = normalized;
+    const mergedDetections = mergeSameCategoryDetections(normalized);
+    appState.liveDetections = mergedDetections;
     renderLiveCameraARBoxes();
-    renderWebcamDetectedStrip();
 
-    if (normalized.length > 0) {
-      const firstProd = PRODUCTS_CATALOG[normalized[0].productId];
-      if (statusEl) statusEl.textContent = `זוהה: ${firstProd.hebrewName || firstProd.name} ✓`;
+    if (mergedDetections.length > 0) {
+      const firstProd = PRODUCTS_CATALOG[mergedDetections[0].productId];
+      if (statusEl) statusEl.textContent = 'מצלמה פעילה · הקישו על המסגרת לפרטים';
       // Trigger contextual AI pairing if lasagna / soup / pasta is recognized live!
       checkAIPairingTrigger(firstProd.name + ' ' + firstProd.hebrewName);
-      if (manual && normalized.length === 1) {
-        openProductModal(normalized[0].productId);
+      if (manual && mergedDetections.length === 1) {
+        openProductModal(mergedDetections[0].productId);
       }
     } else {
       if (statusEl) statusEl.textContent = 'מצלמה פעילה · כוונו למוצר לסריקה';
       if (manual) showToast('לא זוהה מוצר ברור מול המצלמה — נסו לקרב את האריזה לאור.');
     }
   } catch (err) {
-    if (statusEl) statusEl.textContent = 'מצלמה פעילה · בחרו מוצר מהמסד למטה';
+    if (statusEl) statusEl.textContent = 'מצלמה פעילה · זיהוי AR בזמן אמת';
     if (manual) showToast('שגיאה זמנית בזיהוי המצלמה — נסו שוב בעוד רגע.');
   } finally {
     appState.visionBusy = false;
@@ -798,17 +858,17 @@ function renderLiveCameraARBoxes() {
     const heightPct = Math.max(14, Math.min(92 - topPct, (ymax - ymin) / 10));
     const widthPct = Math.max(16, Math.min(92 - leftPct, (xmax - xmin) / 10));
 
-    const statusWord = ev.status === 'green' ? 'בטוח ✓' : ev.status === 'yellow' ? 'לא ידוע ?' : 'אסור ✕';
     const boxEl = document.createElement('button');
     boxEl.type = 'button';
     boxEl.className = `live-ar-box status-${ev.status}`;
+    boxEl.setAttribute('aria-label', `${prod.name} — ${ev.headline}`);
     boxEl.style.top = `${topPct}%`;
     boxEl.style.left = `${leftPct}%`;
     boxEl.style.width = `${widthPct}%`;
     boxEl.style.height = `${heightPct}%`;
-    boxEl.innerHTML = `<span class="live-ar-label">${escapeHtml(prod.name)} · ${statusWord}</span>`;
 
-    if (onList) {
+    const anyOnList = (det.productIds || [det.productId]).some((id) => isProductOnShoppingList(id));
+    if (anyOnList) {
       const badge = document.createElement('span');
       badge.className = 'list-flash-badge';
       badge.innerHTML = `
@@ -826,36 +886,7 @@ function renderLiveCameraARBoxes() {
 }
 
 function renderWebcamDetectedStrip() {
-  const container = document.getElementById('webcam-quick-cards');
-  if (!container) return;
-  container.innerHTML = '';
-
-  const detectedIds = new Set(appState.liveDetections.map((d) => d.productId));
-  // Show any live-detected products first, followed by the 4 real database products!
-  const orderedIds = [
-    ...appState.liveDetections.map((d) => d.productId),
-    ...REAL_CAMERA_PRODUCT_IDS.filter((id) => !detectedIds.has(id)),
-  ];
-
-  orderedIds.forEach((pid) => {
-    const product = PRODUCTS_CATALOG[pid];
-    if (!product) return;
-    const evalRes = evaluateProductStatus(pid, appState.activeProfile, appState.scannedOverrides);
-    const onList = isProductOnShoppingList(pid);
-    const isLive = detectedIds.has(pid);
-
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `webcam-product-chip status-${evalRes.status}${isLive ? ' detected-live' : ''}`;
-    chip.innerHTML = `
-      <span class="item-status-dot ${evalRes.status}"></span>
-      <span>${escapeHtml(product.name)}</span>
-      ${isLive ? '<span class="live-found-pill">זוהה!</span>' : ''}
-      ${onList ? '<span title="ברשימת הקניות">📋</span>' : ''}
-    `;
-    chip.addEventListener('click', () => openProductModal(pid));
-    container.appendChild(chip);
-  });
+  // Intentionally clean — no product description strip overlaid on the camera screen
 }
 
 // ============================================================================
@@ -893,14 +924,11 @@ function renderARFrames() {
     el.dataset.productId = frame.productId;
     el.setAttribute('aria-label', `${product.name} — ${evalRes.headline}`);
 
-    // Responsive percentage placement exact to Figma `1216 x 680` reference
+    // Responsive percentage placement exact to Figma `3456 x 680` reference
     el.style.left = `${(frame.x / SHELF_VIEWPORT_REF.width) * 100}%`;
     el.style.top = `${(frame.y / SHELF_VIEWPORT_REF.height) * 100}%`;
     el.style.width = `${(frame.w / SHELF_VIEWPORT_REF.width) * 100}%`;
     el.style.height = `${(frame.h / SHELF_VIEWPORT_REF.height) * 100}%`;
-
-    const statusLabel = evalRes.status === 'green' ? 'בטוח' : evalRes.status === 'yellow' ? 'לא ידוע' : 'אסור';
-    el.innerHTML = `<span class="ar-frame-tag">${product.name} · ${statusLabel}</span>`;
 
     // Flashing green indicator above products on the user's shopping list!
     // (Shows on allowed/any listed shelf product, matching Figma's white-outlined green badge!)
