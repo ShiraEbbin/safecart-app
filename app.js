@@ -697,11 +697,11 @@ function captureWebcamFrameBase64() {
 
 // ============================================================================
 // REAL-TIME VISUAL AR TRACKER (WORLD-LOCKED BOXES THAT FOLLOW PHYSICAL PRODUCTS!)
-// Uses fast coarse-to-fine grayscale block matching + per-product template refinement.
+// Combines wide global camera shift + direct per-product template tracking + zero-overlap solver.
 // ============================================================================
 
-const TRACK_W = 160;
-const TRACK_H = 90;
+const TRACK_W = 192;
+const TRACK_H = 108;
 
 function grabTrackGrayFrame() {
   const video = document.getElementById('webcam-video');
@@ -717,29 +717,28 @@ function grabTrackGrayFrame() {
   const rgba = appState.trackerCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
   const gray = new Uint8Array(TRACK_W * TRACK_H);
   for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
-    // Fast integer luma approximation
     gray[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
   }
   return gray;
 }
 
-// Capture a compact normalized grayscale template patch from the center of a detected product box
+// Capture a compact normalized grayscale template patch from the distinctive center of a product box
 function extractBoxTemplate(gray, box) {
   if (!gray || !box) return null;
   const [ymin, xmin, ymax, xmax] = box;
   const bx1 = Math.max(0, Math.min(TRACK_W - 1, Math.round((xmin / 1000) * TRACK_W)));
   const by1 = Math.max(0, Math.min(TRACK_H - 1, Math.round((ymin / 1000) * TRACK_H)));
-  const bx2 = Math.max(bx1 + 6, Math.min(TRACK_W, Math.round((xmax / 1000) * TRACK_W)));
-  const by2 = Math.max(by1 + 6, Math.min(TRACK_H, Math.round((ymax / 1000) * TRACK_H)));
+  const bx2 = Math.max(bx1 + 8, Math.min(TRACK_W, Math.round((xmax / 1000) * TRACK_W)));
+  const by2 = Math.max(by1 + 8, Math.min(TRACK_H, Math.round((ymax / 1000) * TRACK_H)));
 
-  // Use inner 70% of box (avoids background border pixels!)
   const bw = bx2 - bx1;
   const bh = by2 - by1;
-  const ix = bx1 + Math.round(bw * 0.15);
-  const iy = by1 + Math.round(bh * 0.15);
-  const tw = Math.max(8, Math.min(28, Math.round(bw * 0.7)));
-  const th = Math.max(8, Math.min(28, Math.round(bh * 0.7)));
-  if (ix + tw > TRACK_W || iy + th > TRACK_H) return null;
+  // Inner 64% of package (focuses on brand artwork/text, ignores background edges)
+  const ix = bx1 + Math.round(bw * 0.18);
+  const iy = by1 + Math.round(bh * 0.18);
+  const tw = Math.max(10, Math.min(34, Math.round(bw * 0.64)));
+  const th = Math.max(10, Math.min(34, Math.round(bh * 0.64)));
+  if (ix < 0 || iy < 0 || ix + tw > TRACK_W || iy + th > TRACK_H) return null;
 
   const patch = new Uint8Array(tw * th);
   let sum = 0;
@@ -752,14 +751,21 @@ function extractBoxTemplate(gray, box) {
     }
   }
   const mean = sum / patch.length;
-  return { patch, tw, th, mean, offsetXFrac: (ix - bx1) / bw, offsetYFrac: (iy - by1) / bh };
+  return {
+    patch,
+    tw,
+    th,
+    mean,
+    offsetXFrac: (ix - bx1) / bw,
+    offsetYFrac: (iy - by1) / bh,
+  };
 }
 
 // Estimate global camera pan (dx, dy) in TRACK_W x TRACK_H pixels between prev and curr frames
 function estimateGlobalCameraShift(prev, curr) {
-  const marginX = 24;
-  const marginY = 16;
-  const stepSample = 3;
+  const marginX = 28;
+  const marginY = 18;
+  const stepSample = 4;
 
   const scoreShift = (dx, dy) => {
     let sad = 0;
@@ -777,13 +783,13 @@ function estimateGlobalCameraShift(prev, curr) {
     return count > 0 ? sad / count : 999;
   };
 
-  // Coarse search (-18..+18 step 3)
   let bestDx = 0;
   let bestDy = 0;
   let bestScore = scoreShift(0, 0);
 
-  for (let dy = -12; dy <= 12; dy += 3) {
-    for (let dx = -18; dx <= 18; dx += 3) {
+  // Wide coarse search (-24..+24 step 4)
+  for (let dy = -16; dy <= 16; dy += 4) {
+    for (let dx = -24; dx <= 24; dx += 4) {
       if (dx === 0 && dy === 0) continue;
       const s = scoreShift(dx, dy);
       if (s < bestScore) {
@@ -794,12 +800,12 @@ function estimateGlobalCameraShift(prev, curr) {
     }
   }
 
-  // Fine search around coarse winner (-2..+2 step 1)
+  // Fine search (-3..+3 step 1)
   const cDx = bestDx;
   const cDy = bestDy;
-  for (let dy = cDy - 2; dy <= cDy + 2; dy++) {
-    for (let dx = cDx - 2; dx <= cDx + 2; dx++) {
-      if (Math.abs(dx) > 20 || Math.abs(dy) > 14) continue;
+  for (let dy = cDy - 3; dy <= cDy + 3; dy++) {
+    for (let dx = cDx - 3; dx <= cDx + 3; dx++) {
+      if (Math.abs(dx) > 26 || Math.abs(dy) > 17) continue;
       const s = scoreShift(dx, dy);
       if (s < bestScore) {
         bestScore = s;
@@ -809,74 +815,96 @@ function estimateGlobalCameraShift(prev, curr) {
     }
   }
 
-  // Ignore tiny sensor noise when camera is completely still
-  if (Math.abs(bestDx) <= 1 && Math.abs(bestDy) <= 1 && scoreShift(0, 0) - bestScore < 0.7) {
+  if (Math.abs(bestDx) <= 1 && Math.abs(bestDy) <= 1 && scoreShift(0, 0) - bestScore < 0.8) {
     return { dx: 0, dy: 0, confidence: bestScore };
   }
   return { dx: bestDx, dy: bestDy, confidence: bestScore };
 }
 
-// Local template refinement keeps each product box anchored tightly to its physical package (zero drift!)
-function refineItemWithTemplate(curr, item) {
+// Direct per-product foreground tracking: locks each box onto its OWN physical package
+// (handles foreground parallax when panning AND handles moving a product while camera is still!)
+function trackItemDirect(curr, item, globalShiftX, globalShiftY) {
+  // 1. Apply global camera pan as initial prediction
+  item.box[1] += globalShiftX;
+  item.box[3] += globalShiftX;
+  item.box[0] += globalShiftY;
+  item.box[2] += globalShiftY;
+
   const tpl = item.template;
   if (!tpl) return;
+
   const [ymin, xmin, ymax, xmax] = item.box;
   const bw = ((xmax - xmin) / 1000) * TRACK_W;
   const bh = ((ymax - ymin) / 1000) * TRACK_H;
   const baseX = Math.round((xmin / 1000) * TRACK_W + bw * tpl.offsetXFrac);
   const baseY = Math.round((ymin / 1000) * TRACK_H + bh * tpl.offsetYFrac);
 
-  // Skip local refinement if the product is partially off-screen
-  if (baseX < 4 || baseY < 4 || baseX + tpl.tw >= TRACK_W - 4 || baseY + tpl.th >= TRACK_H - 4) {
-    return;
-  }
+  const searchR = 12;
+  const minX = Math.max(0, baseX - searchR);
+  const maxX = Math.min(TRACK_W - tpl.tw, baseX + searchR);
+  const minY = Math.max(0, baseY - searchR);
+  const maxY = Math.min(TRACK_H - tpl.th, baseY + searchR);
+  if (minX > maxX || minY > maxY) return;
 
   const evalAt = (ox, oy) => {
     let sum = 0;
-    const n = tpl.tw * tpl.th;
+    let cnt = 0;
     for (let y = 0; y < tpl.th; y += 2) {
       const row = (oy + y) * TRACK_W + ox;
       for (let x = 0; x < tpl.tw; x += 2) {
         sum += curr[row + x];
+        cnt++;
       }
     }
-    const currMean = sum / Math.ceil(tpl.th / 2) / Math.ceil(tpl.tw / 2);
-    const meanDiff = currMean - tpl.mean;
+    const meanDiff = (sum / cnt) - tpl.mean;
 
     let sad = 0;
-    let cnt = 0;
     for (let y = 0; y < tpl.th; y += 2) {
       const row = (oy + y) * TRACK_W + ox;
       const tRow = y * tpl.tw;
       for (let x = 0; x < tpl.tw; x += 2) {
         const diff = (curr[row + x] - meanDiff) - tpl.patch[tRow + x];
         sad += diff < 0 ? -diff : diff;
-        cnt++;
       }
     }
-    return cnt > 0 ? sad / cnt : 999;
+    return sad / cnt;
   };
 
-  let bestOx = baseX;
-  let bestOy = baseY;
-  let bestErr = evalAt(baseX, baseY);
+  let bestOx = Math.max(minX, Math.min(maxX, baseX));
+  let bestOy = Math.max(minY, Math.min(maxY, baseY));
+  let bestErr = evalAt(bestOx, bestOy);
 
-  for (let dy = -3; dy <= 3; dy++) {
-    for (let dx = -3; dx <= 3; dx++) {
-      if (dx === 0 && dy === 0) continue;
-      const err = evalAt(baseX + dx, baseY + dy);
-      if (err + 0.6 < bestErr) {
+  // Coarse search (step 2 across ±12px -> catches foreground parallax & independent product motion!)
+  for (let oy = minY; oy <= maxY; oy += 2) {
+    for (let ox = minX; ox <= maxX; ox += 2) {
+      const err = evalAt(ox, oy);
+      if (err + 0.5 < bestErr) {
         bestErr = err;
-        bestOx = baseX + dx;
-        bestOy = baseY + dy;
+        bestOx = ox;
+        bestOy = oy;
       }
     }
   }
 
-  // Only snap if template match is genuinely confident (low error)
-  if (bestErr < 26 && (bestOx !== baseX || bestOy !== baseY)) {
-    const corrX = ((bestOx - baseX) / TRACK_W) * 1000 * 0.45;
-    const corrY = ((bestOy - baseY) / TRACK_H) * 1000 * 0.45;
+  // Fine search (±2px step 1 around coarse winner)
+  const cOx = bestOx;
+  const cOy = bestOy;
+  for (let oy = Math.max(minY, cOy - 2); oy <= Math.min(maxY, cOy + 2); oy++) {
+    for (let ox = Math.max(minX, cOx - 2); ox <= Math.min(maxX, cOx + 2); ox++) {
+      const err = evalAt(ox, oy);
+      if (err + 0.3 < bestErr) {
+        bestErr = err;
+        bestOx = ox;
+        bestOy = oy;
+      }
+    }
+  }
+
+  // Snap tightly onto the matched product location (strong lock when confident!)
+  if (bestErr < 30 && (bestOx !== baseX || bestOy !== baseY)) {
+    const gain = bestErr < 18 ? 0.85 : 0.6;
+    const corrX = ((bestOx - baseX) / TRACK_W) * 1000 * gain;
+    const corrY = ((bestOy - baseY) / TRACK_H) * 1000 * gain;
     item.box[1] += corrX;
     item.box[3] += corrX;
     item.box[0] += corrY;
@@ -891,7 +919,6 @@ function startVisualARTracker(referenceGray) {
   appState.trackerCumDy = 0;
   appState.trackerLastFrameTime = performance.now();
 
-  // Attach visual template patches to each tracked product item
   if (appState.trackerPrevGray) {
     appState.liveDetections.forEach((group) => {
       (group.items || []).forEach((item) => {
@@ -906,50 +933,45 @@ function startVisualARTracker(referenceGray) {
       return;
     }
 
-    // ~30 FPS tracking cadence (smooth visual motion, ultra-low battery/CPU on tablets!)
-    if (now - appState.trackerLastFrameTime >= 33 && !isAnyModalOpen()) {
+    // ~30 FPS tracking cadence
+    if (now - appState.trackerLastFrameTime >= 32 && !isAnyModalOpen()) {
       appState.trackerLastFrameTime = now;
       const currGray = grabTrackGrayFrame();
       if (currGray && appState.trackerPrevGray) {
         const { dx, dy } = estimateGlobalCameraShift(appState.trackerPrevGray, currGray);
         appState.trackerPrevGray = currGray;
 
-        if (dx !== 0 || dy !== 0) {
-          const shiftX = (dx / TRACK_W) * 1000;
-          const shiftY = (dy / TRACK_H) * 1000;
-          appState.trackerCumDx += shiftX;
-          appState.trackerCumDy += shiftY;
+        const shiftX = (dx / TRACK_W) * 1000;
+        const shiftY = (dy / TRACK_H) * 1000;
+        appState.trackerCumDx += shiftX;
+        appState.trackerCumDy += shiftY;
 
-          let anyVisibleOnScreen = false;
-          appState.liveDetections.forEach((group) => {
-            let minY = Infinity, minX = Infinity, maxY = -Infinity, maxX = -Infinity;
-            (group.items || []).forEach((item) => {
-              item.box[1] += shiftX;
-              item.box[3] += shiftX;
-              item.box[0] += shiftY;
-              item.box[2] += shiftY;
+        let anyVisibleOnScreen = false;
+        appState.liveDetections.forEach((group) => {
+          let minY = Infinity, minX = Infinity, maxY = -Infinity, maxX = -Infinity;
+          (group.items || []).forEach((item) => {
+            // Always run direct per-product tracking (even if global camera shift is 0!)
+            trackItemDirect(currGray, item, shiftX, shiftY);
 
-              // Snap tightly onto the product's own visual patch to prevent drift!
-              refineItemWithTemplate(currGray, item);
-
-              if (item.box[3] > 20 && item.box[1] < 980 && item.box[2] > 20 && item.box[0] < 980) {
-                anyVisibleOnScreen = true;
-              }
-              minY = Math.min(minY, item.box[0]);
-              minX = Math.min(minX, item.box[1]);
-              maxY = Math.max(maxY, item.box[2]);
-              maxX = Math.max(maxX, item.box[3]);
-            });
-            group.box = [minY, minX, maxY, maxX];
+            if (item.box[3] > 20 && item.box[1] < 980 && item.box[2] > 20 && item.box[0] < 980) {
+              anyVisibleOnScreen = true;
+            }
+            minY = Math.min(minY, item.box[0]);
+            minX = Math.min(minX, item.box[1]);
+            maxY = Math.max(maxY, item.box[2]);
+            maxX = Math.max(maxX, item.box[3]);
           });
+          group.box = [minY, minX, maxY, maxX];
+        });
 
-          updateLiveCameraARBoxPositions();
+        // Guarantee ZERO overlapping rectangles on every frame!
+        resolveGroupBoxOverlaps(appState.liveDetections);
+        updateLiveCameraARBoxPositions();
 
-          // If user panned all tracked products completely off-screen, auto-rescan the new shelf!
-          if (!anyVisibleOnScreen) {
-            unlockAndRescanCamera();
-            return;
-          }
+        // If user panned all tracked products completely off-screen, auto-rescan the new shelf!
+        if (!anyVisibleOnScreen) {
+          unlockAndRescanCamera();
+          return;
         }
       }
     }
@@ -1040,15 +1062,118 @@ function getProductCategory(productId) {
   return productId;
 }
 
+// Remove duplicate overlapping detections of the same physical package (Non-Maximum Suppression)
+function deduplicateDetections(detections) {
+  // Prioritize known database products over unknown custom_live, then higher confidence
+  const sorted = [...detections].sort((a, b) => {
+    const aKnown = !PRODUCTS_CATALOG[a.productId]?.alwaysUncertainUntilScanned ? 1 : 0;
+    const bKnown = !PRODUCTS_CATALOG[b.productId]?.alwaysUncertainUntilScanned ? 1 : 0;
+    if (bKnown !== aKnown) return bKnown - aKnown;
+    return (b.confidence || 0) - (a.confidence || 0);
+  });
+
+  const kept = [];
+  for (const det of sorted) {
+    const [ay1, ax1, ay2, ax2] = det.box;
+    const areaA = Math.max(1, (ax2 - ax1) * (ay2 - ay1));
+    let isDuplicate = false;
+
+    for (const prev of kept) {
+      const [by1, bx1, by2, bx2] = prev.box;
+      const areaB = Math.max(1, (bx2 - bx1) * (by2 - by1));
+      const ix = Math.max(0, Math.min(ax2, bx2) - Math.max(ax1, bx1));
+      const iy = Math.max(0, Math.min(ay2, by2) - Math.max(ay1, by1));
+      const inter = ix * iy;
+      const union = areaA + areaB - inter;
+      const iou = inter / Math.max(1, union);
+      const minContain = inter / Math.min(areaA, areaB);
+
+      if (iou >= 0.42 || minContain >= 0.62) {
+        isDuplicate = true;
+        break;
+      }
+    }
+
+    if (!isDuplicate) kept.push(det);
+  }
+  return kept;
+}
+
+// Separate any pair of overlapping rectangles cleanly at their midpoint with a crisp gutter
+function separateTwoBoxes(boxA, boxB, gutter = 10) {
+  const ox = Math.min(boxA[3], boxB[3]) - Math.max(boxA[1], boxB[1]);
+  const oy = Math.min(boxA[2], boxB[2]) - Math.max(boxA[0], boxB[0]);
+  if (ox <= -gutter || oy <= -gutter || (ox <= 0 && oy <= 0)) return;
+
+  // Resolve along the axis with the smaller overlap (horizontal for side-by-side products, vertical for stacked)
+  if (ox <= oy) {
+    const aIsLeft = (boxA[1] + boxA[3]) <= (boxB[1] + boxB[3]);
+    if (aIsLeft) {
+      const mid = (boxA[3] + boxB[1]) / 2;
+      boxA[3] = Math.max(boxA[1] + 24, mid - gutter / 2);
+      boxB[1] = Math.min(boxB[3] - 24, mid + gutter / 2);
+    } else {
+      const mid = (boxB[3] + boxA[1]) / 2;
+      boxB[3] = Math.max(boxB[1] + 24, mid - gutter / 2);
+      boxA[1] = Math.min(boxA[3] - 24, mid + gutter / 2);
+    }
+  } else {
+    const aIsTop = (boxA[0] + boxA[2]) <= (boxB[0] + boxB[2]);
+    if (aIsTop) {
+      const mid = (boxA[2] + boxB[0]) / 2;
+      boxA[2] = Math.max(boxA[0] + 24, mid - gutter / 2);
+      boxB[0] = Math.min(boxB[2] - 24, mid + gutter / 2);
+    } else {
+      const mid = (boxB[2] + boxA[0]) / 2;
+      boxB[2] = Math.max(boxB[0] + 24, mid - gutter / 2);
+      boxA[0] = Math.min(boxA[2] - 24, mid + gutter / 2);
+    }
+  }
+}
+
+// Enforce ZERO overlap across all category group boxes AND clip/separate their clickable sub-items cleanly
+function resolveGroupBoxOverlaps(groups) {
+  if (!Array.isArray(groups) || groups.length === 0) return groups;
+
+  // Run 2 relaxation passes across distinct category groups
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        separateTwoBoxes(groups[i].box, groups[j].box, 12);
+      }
+    }
+  }
+
+  // Clip sub-item hitboxes cleanly inside their parent group box and separate adjacent siblings
+  groups.forEach((group) => {
+    const items = group.items || [];
+    items.forEach((item) => {
+      item.box[0] = Math.max(group.box[0], Math.min(group.box[2] - 20, item.box[0]));
+      item.box[1] = Math.max(group.box[1], Math.min(group.box[3] - 20, item.box[1]));
+      item.box[2] = Math.min(group.box[2], Math.max(item.box[0] + 20, item.box[2]));
+      item.box[3] = Math.min(group.box[3], Math.max(item.box[1] + 20, item.box[3]));
+    });
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        separateTwoBoxes(items[i].box, items[j].box, 4);
+      }
+    }
+  });
+
+  return groups;
+}
+
 /**
  * Merge multiple live camera detections that belong to the same product or same category
  * (with compatible dietary status) into ONE unified visual bounding rectangle, while
- * preserving every individual product's sub-box so each product remains separately clickable!
+ * preserving every individual product's sub-box so each product remains separately clickable
+ * and guaranteeing ZERO overlapping rectangles!
  */
 function mergeSameCategoryDetections(detections) {
+  const cleanDetections = deduplicateDetections(detections);
   const groups = new Map();
 
-  detections.forEach((det) => {
+  cleanDetections.forEach((det) => {
     const ev = evaluateProductStatus(det.productId, appState.activeProfile, appState.scannedOverrides);
     const cat = (det.category || getProductCategory(det.productId) || det.productId).toLowerCase();
     const groupKey = `${cat}::${ev.status}`;
@@ -1077,7 +1202,7 @@ function mergeSameCategoryDetections(detections) {
     }
   });
 
-  return Array.from(groups.values());
+  return resolveGroupBoxOverlaps(Array.from(groups.values()));
 }
 
 async function runLiveCameraRecognition({ manual = false } = {}) {
