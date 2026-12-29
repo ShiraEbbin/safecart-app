@@ -2628,7 +2628,6 @@ function escapeHtml(str) {
 
   if (!gate || !entry) return;
 
-  // אם נכנסו מפרמטרים של אפליקציית המלווה (URL sync), דלגי ישר למסך הסריקה
   if (window.SafeCartCompanionSync) {
     gate.classList.remove('active');
     entry.classList.remove('active');
@@ -2651,6 +2650,17 @@ function escapeHtml(str) {
   function showChoiceView() {
     qrView?.classList.add('hidden');
     choiceView?.classList.remove('hidden');
+    gate.classList.add('active');
+    entry.classList.remove('active');
+    scan?.classList.remove('active');
+  }
+
+  function showQrView() {
+    choiceView?.classList.add('hidden');
+    qrView?.classList.remove('hidden');
+    gate.classList.add('active');
+    entry.classList.remove('active');
+    scan?.classList.remove('active');
   }
 
   function enterEntry({ guest }) {
@@ -2660,19 +2670,12 @@ function escapeHtml(str) {
     entry.classList.add('active');
   }
 
-  btnAccount?.addEventListener('click', () => {
-    choiceView?.classList.add('hidden');
-    qrView?.classList.remove('hidden');
-  });
-
+  btnAccount?.addEventListener('click', showQrView);
   btnBack?.addEventListener('click', showChoiceView);
-
   btnQrDone?.addEventListener('click', () => enterEntry({ guest: false }));
   btnGuest?.addEventListener('click', () => enterEntry({ guest: true }));
 
   btnReturnEntry?.addEventListener('click', () => {
     showChoiceView();
-    entry.classList.remove('active');
-    gate.classList.add('active');
   });
 })();
